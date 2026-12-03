@@ -121,7 +121,7 @@ export const generateCommitMessage = async (cwd: string, locale: string, readCon
     locale, branch: snapshot.branch.replace(/^refs\/heads\//, ''),
   });
   const source = fromConversation
-    ? `The diff exceeds the evidence limit. Summarize the user's requests below into a commit message in ${locale}. `
+    ? `The changes exceed the commit evidence limits. Summarize the user's requests below into a commit message in ${locale}. `
       + 'They describe intent. Do not claim implementation details or completed work that the conversation cannot establish. '
     : 'The evidence represents all committable working tree changes, including staged, unstaged, and untracked files. ';
   const response = await callAgentText('claude', input, `${prompt}\n\n${source}`

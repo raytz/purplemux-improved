@@ -1,7 +1,7 @@
-import { open, realpath } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { collectAllTabs, parseSessionName, readLayoutFile, resolveLayoutFile } from '@/lib/layout-store';
-import { isAllowedJsonlPath, isCodexJsonlPath } from '@/lib/path-validation';
+import { resolveProviderJsonlPath } from '@/lib/path-validation';
 import { getProvider } from '@/lib/providers';
 import { INTERRUPT_PREFIX, stripProtocolTags } from '@/lib/session-parser';
 import { getTabAgentProviderId } from '@/lib/tab-agent-identity';
@@ -36,7 +36,7 @@ const humanText = (line: string, codex: boolean): string => {
     || record.sourceToolAssistantUUID || (record.message?.role && record.message.role !== 'user')) return '';
   const content = record.message?.content;
   const parts = typeof content === 'string' ? [content] : textBlocks(content);
-  return parts.map(stripProtocolTags).filter((text) => text && !text.startsWith(INTERRUPT_PREFIX)
+  return parts.map((part) => stripProtocolTags(part, true)).filter((text) => text && !text.startsWith(INTERRUPT_PREFIX)
     && !/^<(?:task-notification|teammate-message)\b/.test(text)).join('\n');
 };
 
@@ -88,9 +88,8 @@ export const getCommitConversation = async (session: string): Promise<string> =>
   if (!provider) return '';
   const file = provider.readJsonlPath(tab);
   const id = provider.readSessionId(tab);
-  if (!file || !id || !isAllowedJsonlPath(file)) return '';
-  const resolved = await realpath(file);
-  if (!isAllowedJsonlPath(resolved) || isCodexJsonlPath(resolved) !== (providerId === 'codex')
-    || provider.sessionIdFromJsonlPath(resolved) !== id) return '';
+  if (!file || !id) return '';
+  const resolved = await resolveProviderJsonlPath(file, providerId);
+  if (!resolved || provider.sessionIdFromJsonlPath(resolved) !== id) return '';
   return readCommitConversation(resolved, providerId === 'codex');
 };

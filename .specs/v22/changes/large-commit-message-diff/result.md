@@ -27,3 +27,10 @@
 
 - `pnpm exec vitest run` 指定 `git-commit-conversation`、`git-commit-large-diff`、`git-commit-api`、`git-commit-request`、`git-generation-prompts` 五个测试文件，32 项通过。以真实 Git 和临时会话文件验证两种独立超限、同时恰好达到上限、读取失败回退、角色筛选、绑定不符、最早上下文、最近五条、emoji 截断及总长度。
 - `pnpm exec tsc --noEmit`、改动文件 ESLint、`pnpm build` 和 `git diff --check` 通过。会话内容仅发给测试替身，本次没有使用用户的真实历史或调用真实模型。
+
+## 软链及截断审查回归
+
+- 在临时家目录创建真实符号链接，移除 `path-validation` 替身。旧实现读取绑定的 Claude、Codex 会话均返回空串，两项回归测试先失败。修复后使用当前 provider 的物理根校验 JSONL，两个会话均返回预期文字，指向同前缀兄弟目录的文件被拒绝。
+- 真实 Git 文本让 emoji 的高代理落在第 60,000 个码元上，验证截断结果为 59,999 个完整码元。旧缓冲溢出的复现子进程现在启动后立即校验 rejection。
+- Claude 命令测试覆盖 `/model`、带参数命令及本地输出排除。未闭合协议标签的清理按标签类型跳过已确认不存在的闭合标签。长会话继续逐行读取，以保留最早上下文及最近五条用户消息。生成提示统一描述提交证据超限。
+- 提交生成、会话解析及时间线分页相关 Vitest 共 107 项通过，完整 TypeScript、改动文件 ESLint、差异格式检查和生产构建均通过。本次生成测试使用模型替身。

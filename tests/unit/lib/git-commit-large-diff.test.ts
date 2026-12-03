@@ -64,6 +64,7 @@ describe('bounded commit diff evidence', () => {
       execFile('git', ['-C', directory, 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--unified=3', emptyTree, result.snapshot.tree, '--'],
         { maxBuffer: 8 * 1024 * 1024 }, (error) => error ? reject(error) : resolve());
     });
+    await expect(previousRead).rejects.toMatchObject({ code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' });
 
     expect(result.files).toHaveLength(206);
     expect(result.truncated).toBe(true);
@@ -71,7 +72,6 @@ describe('bounded commit diff evidence', () => {
     expect(evidence.diff).toHaveLength(60_000);
     expect(evidence.diff).toContain('000-large.txt');
     expect(evidence.truncated).toBe(true);
-    await expect(previousRead).rejects.toMatchObject({ code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' });
     expect(await git('status', '--porcelain=v1', '-z')).toBe(before);
     await expect(fs.stat(path.join(directory, '.git', 'index'))).rejects.toMatchObject({ code: 'ENOENT' });
   }, 30_000);
@@ -120,8 +120,22 @@ describe('bounded commit diff evidence', () => {
     const expected = await git('diff', '--no-ext-diff', '--no-textconv', '--no-color', '--unified=3', emptyTree, result.snapshot.tree, '--');
     const evidence = JSON.parse(mocks.agent.mock.calls[0][1]);
 
-    expect(evidence.diff).toBe(expected.slice(0, 60_000));
+    expect(evidence.diff).toBe(expected.slice(0, 60_000).replace(/[\uD800-\uDBFF]$/, ''));
     expect(evidence.truncated).toBe(true);
     await expect(readGitDiffEvidence(directory, 'not-a-valid-tree', result.snapshot.tree)).rejects.toThrow('git diff failed');
+  });
+
+  it('drops only the emoji split by the diff evidence limit', async () => {
+    const file = path.join(directory, 'emoji.txt');
+    await fs.writeFile(file, '😀\n');
+    await generateCommitMessage(directory, 'en');
+    const start = JSON.parse(mocks.agent.mock.calls[0][1]).diff.indexOf('😀');
+    expect(start).toBeGreaterThan(0);
+    await fs.writeFile(file, `${'x'.repeat(59_999 - start)}😀\n`);
+    await generateCommitMessage(directory, 'en');
+    const evidence = JSON.parse(mocks.agent.mock.calls[1][1]);
+    expect(evidence.truncated).toBe(true);
+    expect(evidence.diff).toHaveLength(59_999);
+    expect(evidence.diff.endsWith('x')).toBe(true);
   });
 });

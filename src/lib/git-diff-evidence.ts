@@ -22,7 +22,7 @@ export const readGitDiffEvidence = (cwd: string, base: string, tree: string): Pr
       const remaining = MAX_DIFF_CHARACTERS - characters;
       if (text.length > remaining) truncated = true;
       if (remaining > 0) {
-        const part = text.slice(0, remaining);
+        const part = truncated ? text.slice(0, remaining).replace(/[\uD800-\uDBFF]$/, '') : text;
         parts.push(part);
         characters += part.length;
       }

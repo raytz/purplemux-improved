@@ -200,13 +200,38 @@ const PROTOCOL_TAGS = [
   'system-reminder',
 ];
 
-const PROTOCOL_TAG_RE = new RegExp(
-  `<(?:${PROTOCOL_TAGS.join('|')})[^>]*>[\\s\\S]*?</(?:${PROTOCOL_TAGS.join('|')})>`,
-  'g',
-);
+const PROTOCOL_OPEN = new RegExp(`<(${PROTOCOL_TAGS.join('|')})`, 'g');
 
-export const stripProtocolTags = (text: string): string => {
-  return text.replace(PROTOCOL_TAG_RE, '').trim();
+export const stripProtocolTags = (text: string, preserveCommand = false): string => {
+  let cursor = 0;
+  const parts: string[] = [];
+  const unclosed = new Set<string>();
+  let command = '';
+  let args = '';
+  PROTOCOL_OPEN.lastIndex = 0;
+  while (true) {
+    const start = PROTOCOL_OPEN.exec(text);
+    if (!start) break;
+    const tag = start[1];
+    if (unclosed.has(tag)) continue;
+    const tagEnd = text.indexOf('>', PROTOCOL_OPEN.lastIndex);
+    if (tagEnd === -1) break;
+    const closingTag = `</${tag}>`;
+    const end = text.indexOf(closingTag, tagEnd + 1);
+    if (end === -1) {
+      unclosed.add(tag);
+      continue;
+    }
+    parts.push(text.slice(cursor, start.index));
+    if (preserveCommand) {
+      if (tag === 'command-name') command = text.slice(tagEnd + 1, end).trim();
+      if (tag === 'command-args') args = text.slice(tagEnd + 1, end).trim();
+    }
+    cursor = end + closingTag.length;
+    PROTOCOL_OPEN.lastIndex = cursor;
+  }
+  parts.push(text.slice(cursor));
+  return parts.join('').trim() || (command ? [command, args].filter(Boolean).join(' ') : '');
 };
 
 const COMMAND_NAME_RE = /<command-name>\s*(.*?)\s*<\/command-name>/;

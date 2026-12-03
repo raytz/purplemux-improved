@@ -1,12 +1,32 @@
-import { describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { claudeUser, claudeToolResult, createJsonlFixture } from '../../helpers/timeline-fixtures';
-import { getCommitConversation, readCommitConversation } from '@/lib/git-commit-conversation';
 
 const mocks = vi.hoisted(() => ({ layout: vi.fn() }));
 vi.mock('@/lib/layout-store', async (original) => ({
   ...await original<typeof import('@/lib/layout-store')>(), readLayoutFile: mocks.layout,
 }));
-vi.mock('@/lib/path-validation', () => ({ isAllowedJsonlPath: () => true, isCodexJsonlPath: () => false }));
+let root: string;
+let homeDir: string;
+let getCommitConversation: typeof import('@/lib/git-commit-conversation').getCommitConversation;
+let readCommitConversation: typeof import('@/lib/git-commit-conversation').readCommitConversation;
+beforeAll(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), 'pmux-linked-home-'));
+  const physicalHome = path.join(root, 'physical-home');
+  homeDir = path.join(root, 'home');
+  await fs.mkdir(physicalHome);
+  await fs.symlink(physicalHome, homeDir, 'dir');
+  await fs.mkdir(path.join(root, 'agent-data', 'projects'), { recursive: true });
+  await fs.symlink(path.join(root, 'agent-data'), path.join(homeDir, '.claude'), 'dir');
+  vi.spyOn(os, 'homedir').mockReturnValue(homeDir);
+  ({ getCommitConversation, readCommitConversation } = await import('@/lib/git-commit-conversation'));
+});
+afterAll(async () => {
+  vi.restoreAllMocks();
+  await fs.rm(root, { recursive: true, force: true });
+});
 const fixture = createJsonlFixture();
 const codexUser = (message: string) => ({ type: 'event_msg', payload: { type: 'user_message', message } });
 
@@ -34,6 +54,21 @@ describe('commit conversation evidence', () => {
     expect(await readCommitConversation(file, true)).toBe('first\n\nsecond');
   });
 
+  it('keeps wrapped commands and arguments without sending local output', async () => {
+    const file = await fixture([
+      claudeUser('<command-name>/model</command-name>'),
+      claudeUser('<command-message>model</command-message><command-name>/model</command-name><command-args>opus</command-args>'),
+      claudeUser('<local-command-stdout>internal <command-name>/hidden</command-name></local-command-stdout>'),
+    ]);
+    expect(await readCommitConversation(file, false)).toBe('/model\n\n/model opus');
+  });
+
+  it('preserves unmatched protocol tags while removing later complete tags', async () => {
+    const prefix = '<system-reminder>'.repeat(500);
+    const file = await fixture([claudeUser(`${prefix}<user-prompt-submit-hook>hook</user-prompt-submit-hook>request`)]);
+    expect(await readCommitConversation(file, false)).toBe(`${prefix}request`);
+  });
+
   it('preserves all five recent messages when they fit and spends the rest on the earliest request', async () => {
     const recent = Array.from({ length: 5 }, (_, index) => `${index}${'x'.repeat(4500)}`);
     const file = await fixture(['first' + 'x'.repeat(25_000), 'middle', ...recent].map(codexUser));
@@ -55,7 +90,8 @@ describe('commit conversation evidence', () => {
   });
 
   it('requires the exact tab and bound session before reading its messages', async () => {
-    const file = await fixture([claudeUser('bound')]);
+    const file = path.join(homeDir, '.claude', 'projects', 'session.jsonl');
+    await fs.writeFile(file, JSON.stringify(claudeUser('bound')));
     const session = 'pt-ws-example-pane-one-tab-first';
     const tab = { sessionName: session, panelType: 'claude-code', claudeSessionId: 'session', claudeJsonlPath: file };
     mocks.layout.mockResolvedValue({ root: { type: 'pane', tabs: [tab] } });
@@ -63,5 +99,23 @@ describe('commit conversation evidence', () => {
     expect(await getCommitConversation('pt-ws-example-pane-one-tab-other')).toBe('');
     mocks.layout.mockResolvedValue({ root: { type: 'pane', tabs: [{ ...tab, claudeSessionId: 'different' }] } });
     expect(await getCommitConversation(session)).toBe('');
+  });
+
+  it('accepts a Codex transcript below a linked home and rejects a link outside its provider root', async () => {
+    const id = '018fdbfc-18ab-7abc-8abc-123456789abc';
+    const sessions = path.join(homeDir, '.codex', 'sessions');
+    await fs.mkdir(sessions, { recursive: true });
+    const file = path.join(sessions, `rollout-${id}.jsonl`);
+    await fs.writeFile(file, JSON.stringify(codexUser('codex request')));
+    const sessionName = 'pt-ws-example-pane-one-tab-codex';
+    const tab = { sessionName, panelType: 'codex-cli', agentState: { providerId: 'codex', sessionId: id, jsonlPath: file } };
+    mocks.layout.mockResolvedValue({ root: { type: 'pane', tabs: [tab] } });
+    expect(await getCommitConversation(sessionName)).toBe('codex request');
+    const sibling = path.join(homeDir, '.codex', 'sessions-other');
+    await fs.mkdir(sibling);
+    const outside = path.join(sibling, path.basename(file));
+    await fs.rename(file, outside);
+    await fs.symlink(outside, file);
+    expect(await getCommitConversation(sessionName)).toBe('');
   });
 });
