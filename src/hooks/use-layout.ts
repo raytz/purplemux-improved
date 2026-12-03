@@ -793,43 +793,42 @@ export const navigateToTabOrCreate = async (
   workspaceDir: string | null,
   providerId: 'claude' | 'codex' = 'claude',
   options: { onNavigate?: (workspaceId: string, tabId: string) => void; requireExistingTab?: boolean; paneId?: string } = {},
-): Promise<void> => {
+): Promise<boolean> => {
   const onNavigate = options.onNavigate ?? navigateToTab;
   const wsStore = useWorkspaceStore.getState();
 
   const panelType: TPanelType = providerId === 'codex' ? 'codex-cli' : 'claude-code';
   const matchSessionId = (tab: ITab): boolean => {
     if (providerId === 'codex') return tab.agentState?.providerId === 'codex' && tab.agentState.sessionId === agentSessionId;
-    return tab.agentState?.providerId === 'claude'
-      ? tab.agentState.sessionId === agentSessionId
-      : tab.claudeSessionId === agentSessionId;
+    if (tab.agentState) return tab.agentState.providerId === 'claude' && tab.agentState.sessionId === agentSessionId;
+    return tab.claudeSessionId === agentSessionId;
   };
 
   let targetWsId = workspaceId;
   const ws = wsStore.workspaces.find((w) => w.id === workspaceId);
 
   if (!ws) {
-    if (!workspaceDir) return;
+    if (!workspaceDir) return false;
     const created = await wsStore.createWorkspace(workspaceDir, workspaceName, agentSessionId ?? undefined, panelType);
-    if (!created) return;
+    if (!created) return false;
     targetWsId = created.id;
 
     const layoutRes = await fetch(wsQuery('/api/layout', targetWsId));
-    if (!layoutRes.ok) return;
+    if (!layoutRes.ok) return false;
     const layout: ILayoutData = await layoutRes.json();
     const firstTab = collectAllTabs(layout.root)[0];
-    if (!firstTab) return;
+    if (!firstTab) return false;
 
     if (agentSessionId) {
       useTabStore.getState().initTab(firstTab.id, { panelType, sessionView: 'check' });
     }
 
     onNavigate(targetWsId, firstTab.id);
-    return;
+    return true;
   }
 
   const layoutRes = await fetch(wsQuery('/api/layout', targetWsId));
-  if (!layoutRes.ok) return;
+  if (!layoutRes.ok) return false;
   const layout: ILayoutData = await layoutRes.json();
 
   if (agentSessionId) {
@@ -837,15 +836,15 @@ export const navigateToTabOrCreate = async (
     if (matchingTab) {
       useTabStore.getState().setSessionView(matchingTab.id, 'timeline');
       onNavigate(targetWsId, matchingTab.id);
-      return;
+      return true;
     }
   } else {
     const existingTab = collectAllTabs(layout.root).find((t) => t.id === tabId);
     if (existingTab) {
       onNavigate(targetWsId, tabId);
-      return;
+      return true;
     }
-    if (options.requireExistingTab) return;
+    if (options.requireExistingTab) return false;
   }
 
   const paneId = options.paneId && findPane(layout.root, options.paneId)
@@ -859,7 +858,7 @@ export const navigateToTabOrCreate = async (
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
-  if (!tabRes.ok) return;
+  if (!tabRes.ok) return false;
   const newTab: ITab = await tabRes.json();
 
   if (agentSessionId && (!cwd || newTab.cwd === cwd)) {
@@ -872,6 +871,7 @@ export const navigateToTabOrCreate = async (
   } else {
     onNavigate(targetWsId, newTab.id);
   }
+  return true;
 };
 
 const useLayout = ({ workspaceId, onFetchError }: { workspaceId: string | null; onFetchError?: () => void }) => {

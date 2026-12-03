@@ -1,4 +1,8 @@
 {
+  "centerTitle": "Centre de notifications",
+  "historyEmpty": "Aucune notification pour le moment.",
+  "historyUnavailable": "Les notifications enregistrées sont indisponibles sur cet appareil.",
+  "sourceUnavailable": "Impossible d’ouvrir la session à l’origine de cette notification.",
   "unknownWorkspace": "Projet inconnu",
   "searchPlaceholder": "Rechercher des sessions…",
   "searchHint": "Projet racine, projet, titre d’onglet, ID de session ou historique",

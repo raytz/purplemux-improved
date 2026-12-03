@@ -1,0 +1,27 @@
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { expect, it, vi } from 'vitest';
+
+it('delivers and opens a push even when the history script fails to load', async () => {
+  const handlers = new Map();
+  const openWindow = vi.fn();
+  const showNotification = vi.fn().mockResolvedValue(undefined);
+  runInNewContext(readFileSync('public/sw.js', 'utf8'), {
+    importScripts: () => { throw new Error('script unavailable'); },
+    console: { warn: vi.fn() }, Response,
+    caches: { open: async () => ({ put: vi.fn() }) },
+    self: {
+      addEventListener: handlers.set.bind(handlers),
+      registration: { showNotification }, clients: { matchAll: async () => [], openWindow },
+    },
+  });
+  expect(handlers.has('install')).toBe(true);
+  const waitUntil = vi.fn();
+  const data = { tabId: 'tab', workspaceId: 'ws', notificationId: 'id' };
+  handlers.get('push')({ data: { json: () => data }, waitUntil });
+  await waitUntil.mock.calls[0][0];
+  expect(showNotification).toHaveBeenCalledOnce();
+  handlers.get('notificationclick')({ notification: { close: vi.fn(), data }, waitUntil });
+  await waitUntil.mock.calls[1][0];
+  expect(openWindow).toHaveBeenCalledWith('/');
+});

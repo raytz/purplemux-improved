@@ -60,12 +60,12 @@ const enterSessionTab = (workspaceId: string, tabId: string) => {
   }
 };
 
-export const navigateToSession = async (entry: TSessionNavigationTarget, resolvedTabId: string | null = null): Promise<void> => {
+export const navigateToSession = async (entry: TSessionNavigationTarget, resolvedTabId: string | null = null): Promise<boolean> => {
   if (useWorkspaceStore.getState().isLoading) {
     await useWorkspaceStore.getState().fetchWorkspaces();
-    if (useWorkspaceStore.getState().isLoading || useWorkspaceStore.getState().error) return;
+    if (useWorkspaceStore.getState().isLoading || useWorkspaceStore.getState().error) return false;
   }
-  await navigateToTabOrCreate(
+  return navigateToTabOrCreate(
     entry.workspaceId, resolvedTabId ?? entry.tabId, entry.agentSessionId,
     entry.workspaceName, entry.workspaceDir, entry.providerId,
     { onNavigate: enterSessionTab, requireExistingTab: !entry.agentSessionId },

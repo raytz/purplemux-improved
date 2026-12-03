@@ -653,6 +653,10 @@ The idempotent guard at the top of the function (`prevState === newState`) block
 
 "Silent" paths such as `resolveUnknown` / `dismissTab` / busy-stuck safety net / server restart recovery suppress the push by passing `{ silent: true }`.
 
+The notification center keeps the last 100 delivered session notifications in the browser profile's IndexedDB. Toasts, Electron notifications and Web Push use the event identity to deduplicate delivery. Opening a history entry uses the workspace, provider and session captured when the notification was sent.
+
+A needs-input Web Push for a pending question uses the question's tool-call ID. If polling has yet to populate the pending list, the sender checks the session's JSONL snapshot. Ordinary permission prompts retain their hook timestamp and sequence.
+
 ## Session 工作状态（2026-10-13）
 
 Chat 状态菜单的 Portal 在自身边界隔离鼠标按下及 Escape 事件，避免触发桌面详情的外部关闭监听。菜单选择保持已展开详情，Escape 先关闭菜单，之后再次 Escape 或真正外部点击仍关闭详情。

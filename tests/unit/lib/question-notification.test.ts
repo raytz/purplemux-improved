@@ -2,12 +2,16 @@
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as history from '@public/notification-history.js';
 
 const mocks = vi.hoisted(() => ({ warning: vi.fn(), dismiss: vi.fn(), navigate: vi.fn(), native: vi.fn() }));
 vi.mock('sonner', () => ({ toast: { warning: mocks.warning, dismiss: mocks.dismiss } }));
 vi.mock('@/hooks/use-layout', () => ({ navigateToTab: mocks.navigate }));
 vi.mock('@/hooks/use-native-notification', () => ({ showQuestionNativeNotification: mocks.native }));
 vi.mock('@/lib/i18n', () => ({ t: (_ns: string, key: string) => key }));
+vi.mock('@public/notification-history.js', () => ({
+  channelName: 'notification-test', save: vi.fn().mockResolvedValue(undefined),
+}));
 
 import useQuestionNotification from '@/hooks/use-question-notification';
 import useTabStore from '@/hooks/use-tab-store';
@@ -59,6 +63,10 @@ describe('global question notifications', () => {
     await act(async () => update());
     expect(mocks.warning).toHaveBeenCalledWith('questionRequiredTitle · Project', expect.objectContaining({
       description: '选择方案？', duration: Infinity, closeButton: true,
+    }));
+    expect(history.save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      title: 'questionRequiredTitle · Project', body: '选择方案？', workspaceId: 'ws',
+      tabId: 'tab', providerId: 'codex', agentSessionId: 'session',
     }));
     const options = mocks.warning.mock.calls[0][1];
     options.action.onClick();

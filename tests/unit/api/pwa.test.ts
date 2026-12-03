@@ -20,8 +20,8 @@ describe('PWA installation', () => {
     expect(res.setHeader).toHaveBeenCalledWith('Content-Type', 'application/manifest+json');
   });
 
-  it('serves the service worker before login', async () => {
-    const response = await proxy(new NextRequest('https://app.example.test:4443/sw.js'));
+  it.each(['/sw.js', '/notification-history.js'])('serves the worker script %s before login', async (pathname) => {
+    const response = await proxy(new NextRequest(`https://app.example.test:4443${pathname}`));
     expect(response.headers.get('x-middleware-next')).toBe('1');
     expect(response.headers.get('location')).toBeNull();
   });

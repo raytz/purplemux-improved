@@ -31,6 +31,7 @@ import webpush from 'web-push';
 import { getSubscriptions, removeSubscription, isAnyDeviceVisible } from '@/lib/push-subscriptions';
 import { getVAPIDKeys } from '@/lib/vapid-keys';
 import { nanoid } from 'nanoid';
+import { notificationOccurrence, taskNotificationId } from '@/lib/task-notification';
 import fs from 'fs/promises';
 import { forgetTerminalInput } from '@/lib/terminal-input-activity';
 import { watch, type FSWatcher } from 'fs';
@@ -1298,17 +1299,29 @@ class StatusManager {
   }
 
   private async sendWebPush(tabId: string, entry: ITabStatusEntry, pushType: 'review' | 'needs-input'): Promise<void> {
+    entry = { ...entry };
     const subs = await getSubscriptions();
     if (subs.length === 0) return;
+
+    let question: IPendingUserQuestion | undefined;
+    if (pushType === 'needs-input' && entry.agentSessionId) {
+      question = entry.pendingUserQuestions?.at(-1);
+      if (!question && entry.jsonlPath) {
+        const snapshot = await getTabAgentProvider(entry)?.readRuntimeSnapshot(entry.jsonlPath, { force: true }).catch(() => null);
+        question = snapshot?.pendingUserQuestions?.at(-1);
+      }
+    }
 
     const keys = await getVAPIDKeys();
     webpush.setVapidDetails('mailto:noreply@purplemux.app', keys.publicKey, keys.privateKey);
 
     const title = pushType === 'needs-input' ? 'Input Required' : 'Task Complete';
-    const body = entry.lastUserMessage?.slice(0, 100) || entry.tabName || tabId;
+    const body = question?.question.slice(0, 160) || entry.lastUserMessage?.slice(0, 100) || entry.tabName || tabId;
     const ws = (await getWorkspaces()).workspaces.find((w) => w.id === entry.workspaceId);
-    const providerId = entry.agentProviderId === 'codex' ? 'codex' : 'claude';
+    const providerId = getTabAgentProviderId(entry) === 'codex' ? 'codex' : 'claude';
     const payload = JSON.stringify({
+      notificationId: taskNotificationId(entry.workspaceId, tabId, providerId, entry.agentSessionId ?? null, entry.cliState,
+        notificationOccurrence(entry.cliState, entry.lastEvent, entry.readyForReviewAt) ?? nanoid(), question?.id),
       title,
       body,
       tabId,

@@ -1,4 +1,8 @@
 {
+  "centerTitle": "通知中心",
+  "historyEmpty": "暂无通知",
+  "historyUnavailable": "当前设备无法读取已保存的通知。",
+  "sourceUnavailable": "无法打开这条通知的来源会话。",
   "unknownWorkspace": "未知项目",
   "title": "通知",
   "empty": "没有会话..",

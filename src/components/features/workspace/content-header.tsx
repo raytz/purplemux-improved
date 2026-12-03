@@ -16,6 +16,7 @@ import { formatHotkeyForDisplay } from '@/lib/keyboard-shortcuts';
 import ShortcutKey from '@/components/shortcut-key';
 import isElectron from '@/hooks/use-is-electron';
 import SystemResources from '@/components/layout/system-resources';
+import NotificationCenter from '@/components/features/workspace/notification-center';
 import { buildEditorUrl, isSafeEditorTarget, canOpenEditorTarget } from '@/lib/editor-url';
 import { openEditorTarget } from '@/lib/open-editor';
 import { EditorIcon } from '@/components/icons/editor-icons';
@@ -323,6 +324,7 @@ const ContentHeader = ({
               )}
             />
           </div>
+          <NotificationCenter />
         </div>
       </TooltipProvider>
     </div>
