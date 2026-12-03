@@ -33,9 +33,9 @@ const deferred = <T,>() => {
 let root: Root;
 let container: HTMLDivElement;
 const fetchMock = vi.fn();
-const render = (path = '/child.jsonl') => act(async () => {
+const render = (path = '/child.jsonl', updatedAt?: number) => act(async () => {
   root.render(createElement(SWRConfig, { value: { provider: () => new Map(), dedupingInterval: 0 } },
-    createElement(ChildSessionHistory, { path, sessionId: path })));
+    createElement(ChildSessionHistory, { path, sessionId: path, updatedAt })));
 });
 const flush = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 const loadMore = () => [...container.querySelectorAll('button')].find(button => button.textContent?.includes('loadMore'));
@@ -53,6 +53,18 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
 
 describe('child session history pagination', () => {
+  it('follows appended entries until the reader opens earlier Claude history', async () => {
+    fetchMock.mockResolvedValueOnce(response(page(['review'], 100)))
+      .mockResolvedValueOnce(response(page(['review', 'finding'], 100)))
+      .mockResolvedValueOnce(response({ ...page(['prompt'], 0, false), replaceEntries: false } as Page));
+    await render('/review', 1); await flush();
+    await render('/review', 2); await flush();
+    expect(container.querySelector('[data-message="finding"]')).toBeTruthy();
+    await act(async () => { loadMore()!.click(); }); await flush();
+    await render('/review', 3); await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect([...container.querySelectorAll('[data-message]')].map(node => node.textContent)).toEqual(['prompt', 'review', 'finding']);
+  });
   it('keeps manual scroll anchoring until the older page is rendered', async () => {
     const pending = deferred<ReturnType<typeof response>>();
     fetchMock.mockResolvedValueOnce(response(page(['new'], 100))).mockReturnValueOnce(pending.promise);

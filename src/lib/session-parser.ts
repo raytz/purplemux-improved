@@ -1,4 +1,5 @@
 import fs from 'fs/promises';
+import path from 'path';
 import { createHash } from 'crypto';
 import { readJsonlTurn } from './jsonl-turn-reader';
 import { z } from 'zod';
@@ -700,7 +701,11 @@ const mergeToolResults = (entries: ITimelineEntry[]): ITimelineEntry[] => {
 
 // --- Core Parsing ---
 
-const parseContent = (content: string): IParseResult => {
+const isChildTranscript = (filePath?: string) => !!filePath &&
+  path.dirname(filePath).split(path.sep).includes('subagents') && /^agent-.*\.jsonl$/.test(path.basename(filePath));
+
+const parseContent = (content: string, filePath?: string): IParseResult => {
+  const childTranscript = isChildTranscript(filePath);
   const splitLines = content.split('\n');
   const rawEntries: IRawEntry[] = [];
   let errorCount = 0;
@@ -812,7 +817,7 @@ const parseContent = (content: string): IParseResult => {
       continue;
     }
 
-    if (base.isSidechain) {
+    if (base.isSidechain && !childTranscript) {
       const group: IRawEntry[] = [];
       const groupOffset = rawEntries[i].lineOffset;
       while (i < rawEntries.length && rawEntries[i].base.isSidechain) {
@@ -834,7 +839,7 @@ const parseContent = (content: string): IParseResult => {
     const parsed = parseSingleEntry(raw, base);
 
     for (const entry of parsed) {
-      if (entry.type === 'user-message' && entry.text.startsWith('/')) {
+      if (!childTranscript && entry.type === 'user-message' && entry.text.startsWith('/')) {
         skipNextUser = true;
       }
       if (entry.type === 'tool-call' && entry.toolName === 'Agent') {
@@ -903,7 +908,7 @@ export const parseSessionFile = async (filePath: string): Promise<IParseResult> 
     }
 
     const content = await fs.readFile(filePath, 'utf-8');
-    return parseContent(content);
+    return parseContent(content, filePath);
   } catch {
     return { entries: [], entryLineOffsets: [], lastOffset: 0, totalLines: 0, errorCount: 0 };
   }
@@ -921,7 +926,7 @@ const parseTailMode = async (filePath: string, fileSize: number): Promise<IParse
     const firstNewline = content.indexOf('\n');
     const validContent = firstNewline >= 0 ? content.slice(firstNewline + 1) : content;
 
-    const result = parseContent(validContent);
+    const result = parseContent(validContent, filePath);
     result.lastOffset = fileSize;
     return result;
   } finally {
@@ -953,10 +958,11 @@ const readChunk = async (
 };
 
 export const readClaudeTurn = async (filePath: string, beforeByte?: number): Promise<IChunkReadResult> => {
+  const childTranscript = isChildTranscript(filePath);
   const page = await readJsonlTurn(filePath, (line) => {
     try {
       const raw = JSON.parse(line);
-      if (raw.type !== 'user' || raw.isMeta || raw.isSidechain) return false;
+      if (raw.type !== 'user' || raw.isMeta || (raw.isSidechain && !childTranscript)) return false;
       const parsed = UserEntrySchema.safeParse(raw);
       if (!parsed.success) return false;
       const content = parsed.data.message.content;
@@ -975,7 +981,7 @@ export const readClaudeTurn = async (filePath: string, beforeByte?: number): Pro
       });
     } catch { return false; }
   }, beforeByte);
-  const result = parseContent(page.content);
+  const result = parseContent(page.content, filePath);
   return {
     entries: result.entries,
     startByteOffset: page.startByteOffset,
@@ -1001,7 +1007,7 @@ export const readTailEntries = async (
 
     if (fileSize <= SMALL_FILE_THRESHOLD) {
       const content = await fs.readFile(filePath, 'utf-8');
-      const result = parseContent(content);
+      const result = parseContent(content, filePath);
       const sliced = result.entries.length > maxEntries;
       const sliceStart = sliced ? result.entries.length - maxEntries : 0;
       const entries = sliced ? result.entries.slice(-maxEntries) : result.entries;
@@ -1021,7 +1027,7 @@ export const readTailEntries = async (
       const from = Math.max(0, fileSize - chunkSize);
       const { content, validFrom } = await readChunk(filePath, from, fileSize);
       if (!content) { chunkSize *= 2; continue; }
-      const result = parseContent(content);
+      const result = parseContent(content, filePath);
       if (result.entries.length >= maxEntries || from === 0) {
         const sliced = result.entries.length > maxEntries;
         const sliceStart = sliced ? result.entries.length - maxEntries : 0;
@@ -1054,20 +1060,25 @@ export const readEntriesBefore = async (
   const empty: IChunkReadResult = {
     entries: [], startByteOffset: 0, fileSize: 0, hasMore: false, errorCount: 0,
   };
+  const childTranscript = isChildTranscript(filePath);
   try {
     if (beforeByte <= 0) return empty;
     const stat = await fs.stat(filePath);
+    beforeByte = Math.min(beforeByte, stat.size);
 
     let chunkSize = CHUNK_SIZE;
     while (true) {
       const from = Math.max(0, beforeByte - chunkSize);
       const { content, validFrom } = await readChunk(filePath, from, beforeByte);
       if (content) {
-        const result = parseContent(content);
+        const result = parseContent(content, filePath);
         if (result.entries.length >= maxEntries || from === 0) {
           const sliced = result.entries.length > maxEntries;
-          const sliceStart = sliced ? result.entries.length - maxEntries : 0;
-          const entries = sliced ? result.entries.slice(-maxEntries) : result.entries;
+          let sliceStart = sliced ? result.entries.length - maxEntries : 0;
+          while (childTranscript && sliceStart > 0 && result.entryLineOffsets[sliceStart - 1] === result.entryLineOffsets[sliceStart]) {
+            sliceStart--;
+          }
+          const entries = result.entries.slice(sliceStart);
           const startByteOffset = sliced
             ? validFrom + result.entryLineOffsets[sliceStart]
             : (from === 0 ? 0 : validFrom);
@@ -1083,7 +1094,8 @@ export const readEntriesBefore = async (
       if (from === 0) return empty;
       chunkSize *= 2;
     }
-  } catch {
+  } catch (error) {
+    if (childTranscript) throw error;
     return empty;
   }
 };
@@ -1101,7 +1113,7 @@ export const parseIncremental = async (
     if (size < fromOffset) {
       await handle.close();
       const content = await fs.readFile(filePath, 'utf-8');
-      const result = parseContent(content);
+      const result = parseContent(content, filePath);
       return { newEntries: result.entries, newOffset: size, pendingBuffer: '' };
     }
 
@@ -1130,7 +1142,7 @@ export const parseIncremental = async (
       }
     }
     const completeContent = segments.join('\n');
-    const result = parseContent(completeContent);
+    const result = parseContent(completeContent, filePath);
 
     return {
       newEntries: result.entries,

@@ -11,8 +11,8 @@ const handler = async (req: NextApiRequest, res: NextApiResponse) => {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const jsonlPath = req.query.jsonlPath as string;
-  if (!jsonlPath) {
+  const jsonlPath = req.query.jsonlPath;
+  if (typeof jsonlPath !== 'string' || !jsonlPath) {
     return res.status(400).json({ error: 'jsonlPath parameter required' });
   }
 
@@ -33,18 +33,25 @@ const handler = async (req: NextApiRequest, res: NextApiResponse) => {
 
   const isCodex = isCodexJsonlPath(jsonlPath);
   const byTurn = req.query.mode === 'turn';
-  const result = byTurn
-    ? await (isCodex ? readCodexTurn(jsonlPath, beforeByte) : readClaudeTurn(jsonlPath, beforeByte))
-    : isCodex
-    ? await readCodexEntriesBefore(jsonlPath, beforeByte, limit, untilByte)
-    : await readEntriesBefore(jsonlPath, beforeByte, limit);
+  try {
+    const result = byTurn
+      ? await (isCodex ? readCodexTurn(jsonlPath, beforeByte) : readClaudeTurn(jsonlPath, beforeByte))
+      : isCodex
+      ? await readCodexEntriesBefore(jsonlPath, beforeByte, limit, untilByte)
+      : await readEntriesBefore(jsonlPath, beforeByte, limit);
 
-  return res.status(200).json({
-    entries: result.entries,
-    startByteOffset: result.startByteOffset,
-    hasMore: result.hasMore,
-    replaceEntries: !byTurn && isCodex,
-  });
+    return res.status(200).json({
+      entries: result.entries,
+      startByteOffset: result.startByteOffset,
+      hasMore: result.hasMore,
+      replaceEntries: !byTurn && isCodex,
+    });
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') return res.status(404).json({ error: 'transcript-not-found' });
+    if (code === 'EACCES' || code === 'EPERM') return res.status(403).json({ error: 'transcript-access-denied' });
+    return res.status(500).json({ error: 'transcript-read-failed' });
+  }
 };
 
 export default handler;
