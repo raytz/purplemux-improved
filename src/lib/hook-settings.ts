@@ -12,6 +12,7 @@ const BASE_DIR = path.join(os.homedir(), '.purplemux');
 const HOOKS_FILE = path.join(BASE_DIR, 'hooks.json');
 const PORT_FILE = path.join(BASE_DIR, 'port');
 const HOOK_SCRIPT = path.join(BASE_DIR, 'status-hook.sh');
+const QUESTION_SCRIPT = path.join(BASE_DIR, 'question-hook.sh');
 const CODEX_HOOK_SCRIPT = path.join(BASE_DIR, 'codex-hook.sh');
 
 export const HOOK_SETTINGS_PATH = HOOKS_FILE;
@@ -60,6 +61,14 @@ curl -sS -X POST -o /dev/null \\
 exit 0
 `;
 
+const QUESTION_SCRIPT_CONTENT = `#!/bin/sh
+PORT=$(cat "$HOME/.purplemux/port") || exit 0
+TOKEN=$(cat "$HOME/.purplemux/cli-token") || exit 0
+SESSION=$(tmux display-message -p -t "\${TMUX_PANE:?}" '#{session_name}') || exit 0
+exec curl --silent --fail --max-time 1800 -H "x-pmux-token: $TOKEN" -H "x-pmux-session: $SESSION" \\
+  -H 'Content-Type: application/json' --data-binary @- "http://127.0.0.1:$PORT/api/claude/question?hook=1"
+`;
+
 const hookEntry = (event: string, timeout = 3) => [
   {
     matcher: '',
@@ -75,6 +84,9 @@ const hookEntry = (event: string, timeout = 3) => [
 
 const buildHookSettings = () => ({
   hooks: {
+    PermissionRequest: [{ matcher: 'AskUserQuestion', hooks: [
+      { type: 'command', command: `sh "${QUESTION_SCRIPT}"`, timeout: 1805 },
+    ] }],
     SessionStart: hookEntry('session-start'),
     UserPromptSubmit: hookEntry('prompt-submit'),
     Notification: hookEntry('notification'),
@@ -111,6 +123,7 @@ export const ensureHookSettings = async (port: number): Promise<IEnsureHookSetti
   await fs.writeFile(PORT_FILE, String(port), { mode: 0o600 });
 
   await writeManagedScript(HOOK_SCRIPT, HOOK_SCRIPT_CONTENT, 0o755);
+  await writeManagedScript(QUESTION_SCRIPT, QUESTION_SCRIPT_CONTENT, 0o700);
   await writeManagedScript(STATUSLINE_SCRIPT_PATH, STATUSLINE_SCRIPT_CONTENT, 0o755);
 
   let codexHookInstallFailed = false;

@@ -5,6 +5,7 @@ import Spinner from '@/components/ui/spinner';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import useTabStore from '@/hooks/use-tab-store';
+import ClaudeQuestionForm from '@/components/features/timeline/claude-question-form';
 import { formatQuestionAnswers } from '@/lib/async-question-answers';
 import type { ITimelineAskUserQuestion } from '@/types/timeline';
 
@@ -13,6 +14,7 @@ interface IAskUserQuestionItemProps {
   sessionName?: string;
   tabId?: string;
   agentSessionId?: string | null;
+  onOpenTerminal?: () => void;
 }
 
 const QUESTION_CARD_CLASS = 'rounded-lg border border-claude-active/20 bg-claude-active/5 px-4 py-3';
@@ -63,15 +65,17 @@ const sendSelection = async (session: string, optionIndex: number): Promise<bool
   }
 };
 
-const AskUserQuestionItem = ({ entry, sessionName, tabId, agentSessionId }: IAskUserQuestionItemProps) => {
+const AskUserQuestionItem = ({ entry, sessionName, tabId, agentSessionId, onOpenTerminal }: IAskUserQuestionItemProps) => {
   const t = useTranslations('timeline');
   const [localSelected, setLocalSelected] = useState<number | null>(null);
   const isAnswered = entry.status === 'success';
   const question = entry.questions[0];
+  if (!question) return null;
+
+  if (entry.answerMode === 'claude-form') return <ClaudeQuestionForm key={`${agentSessionId}:${entry.toolUseId}`}
+    entry={entry} tabId={tabId} agentSessionId={agentSessionId} onOpenTerminal={onOpenTerminal} />;
 
   if (entry.answerMode === 'compose') return <AsyncQuestionItem key={`${agentSessionId}:${entry.toolUseId}`} entry={entry} tabId={tabId} agentSessionId={agentSessionId} />;
-
-  if (!question) return null;
 
   const isSelectable = !isAnswered && localSelected === null && !!sessionName;
 

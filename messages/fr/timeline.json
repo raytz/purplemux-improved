@@ -1,4 +1,8 @@
 {
+  "answerTooLong": "La réponse complète est limitée à {limit} caractères.",
+  "replySent": "Réponse envoyée. En attente de Claude…",
+  "customAnswer": "Saisissez votre réponse",
+  "discussQuestions": "Discuter de ces questions",
   "toolResultTruncated": "Certains contenus ont été omis ou tronqués. Le résultat complet reste dans le journal de session.",
   "toolResultRaw": "Résultat brut",
   "toolResultError": "L’outil a renvoyé une erreur",

@@ -2,6 +2,7 @@ import type { IPendingUserMessageOptions } from '@/types/timeline';
 import type { IInputAttempt } from '@/lib/input-queue';
 import { collectTimelineTasks } from '@/lib/timeline-tasks';
 import { resolveAsyncQuestionAnswers } from '@/lib/async-question-answers';
+import { applyQuestionResult } from '@/lib/claude-question-result';
 import { matchesInputMessage } from '@/lib/input-message-match';
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import type {
@@ -248,8 +249,8 @@ const useTimeline = ({
               (e) => e.type === 'ask-user-question' && e.toolUseId === entry.toolUseId,
             );
             if (aqIdx !== -1) {
-              const aq = updated[aqIdx] as ITimelineEntry & { type: 'ask-user-question'; status: string; answer?: string };
-              updated[aqIdx] = { ...aq, status, answer: entry.summary || undefined };
+              const question = updated[aqIdx];
+              if (question.type === 'ask-user-question') updated[aqIdx] = applyQuestionResult(question, entry);
             }
           }
         }
