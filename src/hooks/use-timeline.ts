@@ -221,6 +221,17 @@ const useTimeline = ({
     setEntries((prev) => {
       const updated = [...prev];
       for (const entry of newEntries) {
+        if (entry.type === 'exec-command-stream') {
+          const index = updated.findLastIndex((previous) => previous.type === 'turn-end' || previous.type === 'interrupt'
+            || (previous.type === 'exec-command-stream' && previous.callId === entry.callId));
+          const previous = updated[index];
+          if (previous?.type === 'exec-command-stream') {
+            if (entry.source === 'completed-item' && previous.source !== 'completed-item') {
+              updated[index] = { ...entry, id: previous.id };
+            }
+            continue;
+          }
+        }
         if (entry.type === 'user-message') {
           if (updated.some((existing) => existing.type === 'user-message' && !existing.pending
             && existing.id.startsWith('input-') && sameUserReceipt(existing, entry))) continue;

@@ -77,10 +77,15 @@ describe('parseCodexContent', () => {
     const begin = { type: 'exec_command_begin', call_id: 'cmd', command: ['bash', '-c', 'echo hi', 'extra'] };
     const end = { type: 'exec_command_end', call_id: 'cmd', status: 'completed' };
     const modern = { type: 'item_completed', item: { type: 'CommandExecution', id: 'cmd',
-      command: begin.command, status: 'completed' } };
+      command: begin.command, status: 'completed', parent_call_id: 'outer', aggregated_output: 'one\ntwo\n' } };
     const events = order === 'modern-first' ? [modern, begin, end] : [begin, end, modern];
-    const entries = parseCodexContent(events.map((payload) => JSON.stringify({ type: 'event_msg', payload })).join('\n'));
-    expect(entries).toMatchObject([{ type: 'exec-command-stream', command: 'echo hi extra', status: 'success' }]);
+    const wrapper = { type: 'response_item', payload: { type: 'custom_tool_call', name: 'exec', call_id: 'outer' } };
+    const entries = parseCodexContent([wrapper, ...events.map((payload) => ({ type: 'event_msg', payload }))]
+      .map((record) => JSON.stringify(record)).join('\n'));
+    expect(groupTimelineEntries(entries)).toMatchObject([{
+      toolCalls: [{ toolName: 'Bash', summary: '$ echo hi extra', status: 'success' }],
+      toolResults: [{ output: 'one\ntwo\n' }], execWrappers: [{ toolUseId: 'outer' }],
+    }]);
   });
   it.each(['timeout', 'interrupted', undefined])('shows an empty command with unknown or failed status %s', (status) => {
     const entries = parseCodexContent(JSON.stringify({ type: 'event_msg', payload: { type: 'item_completed',

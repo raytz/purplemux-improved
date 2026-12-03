@@ -233,7 +233,7 @@ interface ICodexParseState {
   inFlight: Map<string, TInFlightEntry>;
   staleWarnings: Set<string>;
   suppressedCallIds: Set<string>;
-  completedExecIds: Set<string>;
+  completedExecIds: Map<string, 'legacy' | 'completed-item'>;
   planCallIds: Set<string>;
 }
 
@@ -241,7 +241,7 @@ const createState = (): ICodexParseState => ({
   inFlight: new Map(),
   staleWarnings: new Set(),
   suppressedCallIds: new Set(),
-  completedExecIds: new Set(),
+  completedExecIds: new Map(),
   planCallIds: new Set(),
 });
 
@@ -594,8 +594,8 @@ const processEventMsg = (
         if (completed.type === 'CommandExecution') {
           const callId = safeString(completed.id);
           const command = readCommand(completed);
-          if (!callId || state.completedExecIds.has(callId)) return [];
-          state.completedExecIds.add(callId);
+          if (!callId || state.completedExecIds.get(callId) === 'completed-item') return [];
+          state.completedExecIds.set(callId, 'completed-item');
           state.inFlight.delete(callId);
           const exitCode = safeNumber(completed.exit_code);
           const inflight: IInFlightExec = {
@@ -761,7 +761,7 @@ const processEventMsg = (
     case 'ExecCommandEnd': {
       const callId = safeString(payload.call_id);
       if (!callId || state.completedExecIds.has(callId)) return [];
-      state.completedExecIds.add(callId);
+      state.completedExecIds.set(callId, 'legacy');
       const exitCode = safeNumber(payload.exit_code);
       const status = execStatus(payload.status, exitCode);
       const stderr = typeof payload.stderr === 'string' ? payload.stderr : undefined;
@@ -1000,6 +1000,7 @@ const parseLines = (
 ): { entries: ITimelineEntry[]; entryLineOffsets: number[]; summary?: string; errorCount: number } => {
   const entries: ITimelineEntry[] = [];
   const entryLineOffsets: number[] = [];
+  const legacyExecPositions = new Map<string, number>();
   let summary: string | undefined;
   let errorCount = 0;
 
@@ -1023,9 +1024,19 @@ const parseLines = (
       const userMessage = produced.find((entry) => entry.type === 'user-message');
       if (userMessage?.text) summary = oneLineSummary(userMessage.text);
     }
-    if (produced.length > 0) {
-      entries.push(...produced);
-      entryLineOffsets.push(...produced.map(() => lineOffsets?.[lineIdx] ?? 0));
+    for (const entry of produced) {
+      if (entry.type === 'turn-end' || entry.type === 'interrupt') legacyExecPositions.clear();
+      if (entry.type === 'exec-command-stream') {
+        const position = legacyExecPositions.get(entry.callId);
+        if (entry.source === 'completed-item' && position !== undefined) {
+          entries[position] = { ...entry, id: entries[position].id };
+          legacyExecPositions.delete(entry.callId);
+          continue;
+        }
+        if (!entry.source) legacyExecPositions.set(entry.callId, entries.length);
+      }
+      entries.push(entry);
+      entryLineOffsets.push(lineOffsets?.[lineIdx] ?? 0);
     }
   }
 

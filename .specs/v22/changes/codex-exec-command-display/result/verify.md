@@ -7,3 +7,5 @@
 - 实机证据来自会话日志，界面交互证据来自 jsdom。此次排查未更新 srp-desktop 的安装，未在其桌面窗口做升级后验收。
 
 评审复测覆盖 6 组共 89 项，全部通过。新增用例覆盖相同 ID 的脚本和命令分别配对输出、结果先于命令、空脚本、两代事件的两种到达顺序、多参数 shell、超时、中断、空命令和运行中脚本的展开与手动折叠。11 个语言包均包含脚本入口词条。改动文件 ESLint、完整 TypeScript 检查和生产构建通过。
+
+2026-12-04 PR #104 复测运行了 session-parser-codex、timeline-display-hook、timeline-tool-groups、timeline-turn-pagination 和 timeline-server-initial-delivery 五组测试，86 项通过。解析到分组的用例检查两种顺序下的命令计数、多行正文与脚本归属。WebSocket 追加用例检查原位置升级、稳定卡片 ID 和跨轮复用执行 ID。改动文件 ESLint、`pnpm exec tsc --noEmit`、`pnpm build` 均通过。
