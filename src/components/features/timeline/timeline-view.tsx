@@ -576,7 +576,7 @@ const TimelineView = ({
                 className="px-4 py-1.5"
               >
                 {item.type === 'tool-group' ? (
-                  <ToolGroupItem toolCalls={item.toolCalls} toolResults={item.toolResults} />
+                  <ToolGroupItem toolCalls={item.toolCalls} toolResults={item.toolResults} execWrappers={item.execWrappers} />
                 ) : (
                   <TimelineEntryRenderer entry={item.entry} sessionName={sessionName} tabId={tabId} sessionId={sessionId} onOpenTerminal={onOpenTerminal} />
                 )}

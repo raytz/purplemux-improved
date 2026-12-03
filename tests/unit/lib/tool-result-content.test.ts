@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextIntlClientProvider } from 'next-intl';
 import ToolCallItem from '@/components/features/timeline/tool-call-item';
+import ToolGroupItem from '@/components/features/timeline/tool-group-item';
 import { claudeToolCall, claudeToolResult, jsonl } from '../../helpers/timeline-fixtures';
 import { parseJsonlContent } from '@/lib/session-parser';
 import messages from '../../../messages/zh-CN/timeline.json';
@@ -28,16 +29,19 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-const renderResult = async (result: Partial<ITimelineToolResult>, entry = call) => {
+const renderTimeline = async (children: ReturnType<typeof createElement>) => {
   // eslint-disable-next-line react/no-children-prop -- The provider requires children in its createElement props type.
   await act(async () => root.render(createElement(NextIntlClientProvider, {
     locale: 'zh-CN', messages: { timeline: messages }, timeZone: 'UTC',
-    children: createElement(ToolCallItem, {
-      entry,
-      result: { id: 'result', type: 'tool-result', timestamp: 0, toolUseId: 'tool', summary: '', isError: false, ...result },
-    }),
+    children,
   })));
 };
+
+const renderResult = async (result: Partial<ITimelineToolResult>, entry = call) =>
+  renderTimeline(createElement(ToolCallItem, {
+    entry,
+    result: { id: 'result', type: 'tool-result', timestamp: 0, toolUseId: 'tool', summary: '', isError: false, ...result },
+  }));
 
 const renderClaudeResult = async (content: unknown, isError = false, name = 'Bash') => {
   const parsed = parseJsonlContent(jsonl([
@@ -52,6 +56,45 @@ const renderClaudeResult = async (content: unknown, isError = false, name = 'Bas
 };
 
 describe('tool result rendering', () => {
+  it('shows the command and its output before disclosing the exec script', async () => {
+    const group = createElement(ToolGroupItem, {
+      toolCalls: [{ ...call, toolName: 'Bash', summary: '$ pwd', toolUseId: 'cmd' }],
+      execWrappers: [{ ...call, input: 'text(await tools.exec_command(...))' }],
+      toolResults: [
+        { type: 'tool-result', id: 'result', toolUseId: 'cmd', timestamp: 1, summary: '/repo', isError: false },
+        { type: 'tool-result', id: 'raw', toolUseId: 'tool', timestamp: 2, summary: 'Script completed', isError: false },
+      ],
+    });
+    await renderTimeline(group);
+    await act(async () => container.querySelector('button')!.click());
+    expect(container.textContent).toContain('$ pwd');
+    expect(container.textContent).toContain('/repo');
+    expect(container.textContent).not.toContain('tools.exec_command');
+    expect(container.textContent).not.toContain('Script completed');
+    expect(container.querySelector('summary')?.textContent).toBe(messages.execWrapperDetails);
+    await act(async () => container.querySelector('summary')!.click());
+    expect(container.textContent).toContain('tools.exec_command');
+    expect(container.textContent).toContain('Script completed');
+    await act(async () => {
+      container.querySelector('summary')!.click();
+      container.querySelector('summary')!.click();
+    });
+    expect(container.querySelector('details')?.open).toBe(true);
+  });
+  it('opens a mounted group when its wrapper becomes pending and allows manual collapse', async () => {
+    const renderGroup = (status: ITimelineToolCall['status']) => renderTimeline(createElement(ToolGroupItem, {
+      toolCalls: [{ ...call, toolName: 'Bash', toolUseId: 'cmd', summary: '$ pwd' }],
+      execWrappers: [{ ...call, status }], toolResults: [],
+    }));
+    await renderGroup('success');
+    expect(container.querySelector('button')?.ariaExpanded).toBe('false');
+    await renderGroup('pending');
+    expect(container.querySelector('button')?.ariaExpanded).toBe('true');
+    expect(container.querySelector('button')?.textContent).toBe(messages.commandsRunning.replace('{count}', '1'));
+    await act(async () => container.querySelector('button')!.click());
+    await renderGroup('pending');
+    expect(container.querySelector('button')?.ariaExpanded).toBe('false');
+  });
   it.each([
     '{"output":"ok","exit_code":1}',
     '{"content":[{"type":"text","text":"# File heading"}],"isError":true}',

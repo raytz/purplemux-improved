@@ -3,12 +3,23 @@ import type { ITaskItem, ITimelineEntry, TTaskStatus } from '@/types/timeline';
 export const parseTaskSnapshot = (value: unknown): ITaskItem[] | null => {
   if (!Array.isArray(value)) return null;
   const tasks: ITaskItem[] = [];
+  const ids = value.map((item) => String(item?.task_id ?? '').trim() || String(item?.id ?? '').trim());
+  const reserved = new Set(ids);
+  const used = new Set<string>();
+  let nextId = 1;
   for (const item of value) {
     if (!item || typeof item !== 'object') return null;
     const subject = item.content ?? item.step ?? item.subject ?? item.title ?? item.description;
     if (typeof subject !== 'string' || !subject.trim()) return null;
     const status: TTaskStatus = ['in_progress', 'completed', 'blocked'].includes(item.status) ? item.status : 'pending';
-    tasks.push({ taskId: String(item.task_id ?? item.id ?? tasks.length + 1), subject, status });
+    let taskId = ids[tasks.length];
+    if (!taskId || used.has(taskId)) {
+      nextId = Math.max(nextId, tasks.length + 1);
+      while (reserved.has(String(nextId))) nextId++;
+      taskId = String(nextId++);
+    }
+    used.add(taskId);
+    tasks.push({ taskId, subject, status });
   }
   return tasks;
 };

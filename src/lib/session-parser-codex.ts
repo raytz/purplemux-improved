@@ -233,12 +233,16 @@ interface ICodexParseState {
   inFlight: Map<string, TInFlightEntry>;
   staleWarnings: Set<string>;
   suppressedCallIds: Set<string>;
+  completedExecIds: Set<string>;
+  planCallIds: Set<string>;
 }
 
 const createState = (): ICodexParseState => ({
   inFlight: new Map(),
   staleWarnings: new Set(),
   suppressedCallIds: new Set(),
+  completedExecIds: new Set(),
+  planCallIds: new Set(),
 });
 
 const SUPPRESSED_FUNCTION_NAMES = new Set(['exec_command', 'shell', 'bash', 'write_stdin']);
@@ -388,6 +392,7 @@ const processResponseItem = (
       if ((name === 'update_plan' || name === 'functions.update_plan') && args && typeof args === 'object') {
         const tasks = parseTaskSnapshot((args as Record<string, unknown>).plan);
         if (tasks !== null) {
+          state.planCallIds.add(callId);
           return [{ id: nanoid(), type: 'task-progress', timestamp, action: 'replace',
             taskId: '', toolUseId: callId, source: 'codex-plan', tasks, status: 'pending' }];
         }
@@ -423,6 +428,7 @@ const processResponseItem = (
       };
       return [entry];
     }
+    case 'custom_tool_call_output':
     case 'function_call_output': {
       const callId = safeString(payload.call_id);
       if (!callId) return [];
@@ -431,12 +437,15 @@ const processResponseItem = (
         return [];
       }
       const output = readToolOutput(payload.output);
+      const isPlan = state.planCallIds.delete(callId);
+      const isError = payload.is_error === true || payload.status === 'failed' || (isPlan && /^(?:Error:|Script failed\b)/i.test(output));
+      if (isPlan && !isError) return [];
       const entry: ITimelineToolResult = {
         id: nanoid(),
         type: 'tool-result',
         timestamp,
         toolUseId: callId,
-        isError: false,
+        isError,
         summary: summarizeFunctionOutput(output),
         output,
       };
@@ -448,10 +457,13 @@ const processResponseItem = (
       if (!callId || !name) return [];
       if ((name === 'exec' || name === 'functions.exec') && payload.status === 'completed') {
         const plans = parseCodexExecPlans(safeString(payload.input));
-        if (plans.length) return plans.map((tasks) => ({
-          id: nanoid(), type: 'task-progress', timestamp, action: 'replace',
-          taskId: '', toolUseId: callId, source: 'codex-plan', tasks, status: 'pending',
-        }));
+        if (plans.length) {
+          state.planCallIds.add(callId);
+          return plans.map((tasks) => ({
+            id: nanoid(), type: 'task-progress', timestamp, action: 'replace',
+            taskId: '', toolUseId: callId, source: 'codex-plan', tasks, status: 'pending',
+          }));
+        }
       }
       if (isPatchApply(name)) {
         const input = safeString(payload.input);
@@ -482,25 +494,6 @@ const processResponseItem = (
         summary,
         input: safeString(payload.input) || undefined,
         status: safeString(payload.status) === 'completed' ? 'success' : 'pending',
-      };
-      return [entry];
-    }
-    case 'custom_tool_call_output': {
-      const callId = safeString(payload.call_id);
-      if (!callId) return [];
-      if (state.suppressedCallIds.has(callId)) {
-        state.suppressedCallIds.delete(callId);
-        return [];
-      }
-      const output = readToolOutput(payload.output);
-      const entry: ITimelineToolResult = {
-        id: nanoid(),
-        type: 'tool-result',
-        timestamp,
-        toolUseId: callId,
-        isError: false,
-        summary: summarizeFunctionOutput(output),
-        output,
       };
       return [entry];
     }
@@ -598,6 +591,25 @@ const processEventMsg = (
         const item = payload.item;
         if (!item || typeof item !== 'object') return [];
         const completed = item as Record<string, unknown>;
+        if (completed.type === 'CommandExecution') {
+          const callId = safeString(completed.id);
+          const command = readCommand(completed);
+          if (!callId || state.completedExecIds.has(callId)) return [];
+          state.completedExecIds.add(callId);
+          state.inFlight.delete(callId);
+          const exitCode = safeNumber(completed.exit_code);
+          const inflight: IInFlightExec = {
+            kind: 'exec', callId, command, cwd: safeString(completed.cwd) || undefined,
+            stdoutBuffer: '', truncated: false, startedAt: timestamp,
+          };
+          collectInFlightStdout(inflight, safeString(completed.aggregated_output));
+          return [{
+            ...buildExecEntry(inflight, timestamp, exitCode, parseDurationMs(completed.duration), undefined,
+              execStatus(completed.status, exitCode)),
+            source: 'completed-item',
+            parentCallId: safeString(completed.parent_call_id) || safeString(payload.parent_call_id) || undefined,
+          }];
+        }
         if (completed.type === 'UserMessage' && Array.isArray(completed.content)) {
           const blocks = completed.content.filter(
             (part): part is Record<string, unknown> => !!part && typeof part === 'object',
@@ -627,6 +639,8 @@ const processEventMsg = (
     }
     case 'task_complete':
     case 'TurnComplete': {
+      state.completedExecIds.clear();
+      state.planCallIds.clear();
       const turn: ITimelineTurnEnd = {
         id: nanoid(),
         type: 'turn-end',
@@ -636,6 +650,8 @@ const processEventMsg = (
     }
     case 'turn_aborted':
     case 'TurnAborted': {
+      state.completedExecIds.clear();
+      state.planCallIds.clear();
       const entry: ITimelineInterrupt = {
         id: nanoid(),
         type: 'interrupt',
@@ -714,8 +730,8 @@ const processEventMsg = (
     case 'exec_command_begin':
     case 'ExecCommandBegin': {
       const callId = safeString(payload.call_id);
-      if (!callId) return [];
-      const command = safeString(payload.command) || (Array.isArray(payload.command) ? (payload.command as string[]).join(' ') : '');
+      if (!callId || state.completedExecIds.has(callId)) return [];
+      const command = readCommand(payload);
       const inflight: IInFlightExec = {
         kind: 'exec',
         callId,
@@ -732,7 +748,7 @@ const processEventMsg = (
     case 'ExecCommandDelta': {
       const callId = safeString(payload.call_id);
       const chunk = safeString(payload.chunk ?? payload.data);
-      if (!callId || !chunk) return [];
+      if (!callId || !chunk || state.completedExecIds.has(callId)) return [];
       const existing = state.inFlight.get(callId);
       if (!existing || existing.kind !== 'exec') {
         warnOnce(`exec-delta-orphan-${callId}`, { callId }, 'exec_command_delta without begin');
@@ -744,9 +760,10 @@ const processEventMsg = (
     case 'exec_command_end':
     case 'ExecCommandEnd': {
       const callId = safeString(payload.call_id);
-      if (!callId) return [];
+      if (!callId || state.completedExecIds.has(callId)) return [];
+      state.completedExecIds.add(callId);
       const exitCode = safeNumber(payload.exit_code);
-      const status: TToolStatus = exitCode === 0 ? 'success' : 'error';
+      const status = execStatus(payload.status, exitCode);
       const stderr = typeof payload.stderr === 'string' ? payload.stderr : undefined;
       const durationMs = parseDurationMs(payload.duration);
       const existing = state.inFlight.get(callId);
@@ -895,11 +912,16 @@ const processEventMsg = (
   }
 };
 
+const execStatus = (status: unknown, exitCode?: number): TToolStatus => {
+  if (typeof status === 'string' && status !== 'completed') return 'error';
+  return (exitCode === 0 || (exitCode === undefined && status === 'completed')) ? 'success' : 'error';
+};
+
 const readCommand = (payload: Record<string, unknown>): string => {
   if (typeof payload.command === 'string') return payload.command;
   if (Array.isArray(payload.command)) {
     const arr = payload.command.filter((s): s is string => typeof s === 'string');
-    if (arr.length >= 3 && (arr[0] === '/bin/zsh' || arr[0] === '/bin/bash') && arr[1] === '-lc') {
+    if (arr.length >= 3 && /^(?:.*\/)?(?:bash|zsh|sh)$/.test(arr[0]) && ['-lc', '-c'].includes(arr[1])) {
       return arr.slice(2).join(' ');
     }
     return arr.join(' ');
@@ -1233,6 +1255,7 @@ export class CodexParser {
       const raw = tryParseJson(line) as TRolloutItem | undefined;
       if (raw?.type !== 'event_msg' || !raw.payload) return false;
       if (raw.payload.type !== 'user_message' && raw.payload.type !== 'item_completed') return false;
+      if (raw.payload.type === 'item_completed' && (raw.payload.item as { type?: string } | null)?.type !== 'UserMessage') return false;
       return processEventMsg(raw.payload, tsToMillis(raw.timestamp), createState())
         .some((entry) => entry.type === 'user-message');
     }, beforeByte);

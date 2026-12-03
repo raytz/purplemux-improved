@@ -5,6 +5,7 @@
   "discussQuestions": "Discuter de ces questions",
   "toolResultTruncated": "Certains contenus ont été omis ou tronqués. Le résultat complet reste dans le journal de session.",
   "toolResultRaw": "Résultat brut",
+  "execWrapperDetails": "Scripts d’encapsulation et leur sortie",
   "toolResultError": "L’outil a renvoyé une erreur",
   "toolResultExitCode": "Code de sortie {code}",
   "toolResultDuration": "Durée {seconds} s",

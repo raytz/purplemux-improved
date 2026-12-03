@@ -5,6 +5,7 @@
   "discussQuestions": "質問について相談する",
   "toolResultTruncated": "一部の内容は省略または切り詰められています。完全な結果はセッションログに保存されています。",
   "toolResultRaw": "元の結果",
+  "execWrapperDetails": "ラッパースクリプトと出力",
   "toolResultError": "ツールがエラーを返しました",
   "toolResultExitCode": "終了コード {code}",
   "toolResultDuration": "所要時間 {seconds} 秒",
