@@ -3,7 +3,7 @@ export const GIT_GENERATION_PROMPTS = {
     variables: ['locale', 'branch'],
     defaultPrompt: `Generate a Git commit message in {{locale}} for all committable working tree changes on branch {{branch}}, including staged, unstaged, and untracked files.
 Use a concise title and a Markdown body describing the concrete changes and their purpose.
-The changed file list and code diff are supplied separately as JSON evidence.`,
+Use the supplied change evidence.`,
   },
   reviewDescriptionPrompt: {
     variables: ['locale', 'sourceBranch', 'targetBranch'],

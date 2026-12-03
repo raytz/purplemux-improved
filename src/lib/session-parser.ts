@@ -204,7 +204,7 @@ const PROTOCOL_TAG_RE = new RegExp(
   'g',
 );
 
-const stripProtocolTags = (text: string): string => {
+export const stripProtocolTags = (text: string): string => {
   return text.replace(PROTOCOL_TAG_RE, '').trim();
 };
 

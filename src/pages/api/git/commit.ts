@@ -1,6 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { z } from 'zod';
 import { getSessionCwd, hasSession } from '@/lib/tmux';
+import { getCommitConversation } from '@/lib/git-commit-conversation';
 import { commitMessageSchema, commitWorkingChanges, generateCommitMessage, GitCommitError, inspectCommit } from '@/lib/git-commit';
 
 const oid = z.string().regex(/^[a-f0-9]{40,64}$/);
@@ -23,7 +24,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const cwd = await getSessionCwd(data.session);
     if (!cwd) return res.status(404).json({ error: 'Session directory not found' });
     const result = data.action === 'inspect' ? await inspectCommit(cwd)
-      : data.action === 'generate' ? await generateCommitMessage(cwd, data.locale)
+      : data.action === 'generate' ? await generateCommitMessage(cwd, data.locale, () => getCommitConversation(data.session))
         : await commitWorkingChanges(cwd, data.snapshot, data.message);
     return res.status(200).json(result);
   } catch (error) {
