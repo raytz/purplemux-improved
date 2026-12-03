@@ -1,4 +1,8 @@
 {
+  "answerTooLong": "選択肢と入力した回答は合計 {limit} 文字以内にしてください。",
+  "replySent": "回答を送信しました。Claude の応答を待っています…",
+  "customAnswer": "回答を入力",
+  "discussQuestions": "質問について相談する",
   "toolResultTruncated": "一部の内容は省略または切り詰められています。完全な結果はセッションログに保存されています。",
   "toolResultRaw": "元の結果",
   "toolResultError": "ツールがエラーを返しました",
