@@ -1,4 +1,8 @@
 {
+  "centerTitle": "Bildirim merkezi",
+  "historyEmpty": "Henüz bildirim yok.",
+  "historyUnavailable": "Bu cihazda kayıtlı bildirimlere erişilemiyor.",
+  "sourceUnavailable": "Bildirimin geldiği oturum açılamadı.",
   "unknownWorkspace": "Bilinmeyen proje",
   "searchPlaceholder": "Oturum ara…",
   "searchHint": "Kök proje, proje, sekme başlığı, oturum kimliği veya geçmiş",

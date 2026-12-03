@@ -1,9 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IPendingUserQuestion, ITabStatusEntry } from '@/types/status';
+import { getSessionCwd } from '@/lib/tmux';
 
-const mocks = vi.hoisted(() => ({ snapshot: vi.fn(), detect: vi.fn() }));
+const mocks = vi.hoisted(() => ({ snapshot: vi.fn(), detect: vi.fn(), send: vi.fn() }));
+vi.mock('@/lib/tmux', async (original) => ({
+  ...await original<typeof import('@/lib/tmux')>(), getSessionCwd: vi.fn().mockResolvedValue('/source'),
+}));
+vi.mock('web-push', () => ({ default: { setVapidDetails: vi.fn(), sendNotification: mocks.send } }));
+vi.mock('@/lib/push-subscriptions', () => ({
+  getSubscriptions: async () => [{}], isAnyDeviceVisible: () => false,
+}));
+vi.mock('@/lib/vapid-keys', () => ({ getVAPIDKeys: async () => ({ publicKey: 'public', privateKey: 'private' }) }));
 vi.mock('@/lib/workspace-store', () => ({
-  getWorkspaces: async () => ({ workspaces: [{ id: 'ws' }] }),
+  getWorkspaces: async () => ({ workspaces: [{ id: 'ws', directories: ['/first', '/source'] }] }),
   synchronizeSessionWorkflow: async () => {},
 }));
 vi.mock('@/lib/layout-store', () => ({
@@ -25,7 +34,10 @@ vi.mock('@/lib/logger', () => ({ createLogger: () => ({ debug() {}, warn() {}, i
 import { getStatusManager } from '@/lib/status-manager';
 
 const manager = getStatusManager();
-const internal = manager as unknown as { tabs: Map<string, ITabStatusEntry> };
+const internal = manager as unknown as {
+  tabs: Map<string, ITabStatusEntry>;
+  sendWebPush: (id: string, entry: ITabStatusEntry, type: 'needs-input' | 'review') => Promise<void>;
+};
 const oldQuestions = [{ id: 'old-question', question: '旧问题' }];
 const newQuestions = [{ id: 'new-question', question: '新问题' }];
 
@@ -67,4 +79,24 @@ describe('pending question ownership during status polling', () => {
       }
     },
   );
+});
+
+describe('Web Push history identity', () => {
+  it.each(['cached', 'before-poll', 'permission', 'review'] as const)('matches the client identity for %s', async (scenario) => {
+    const entry = internal.tabs.get('tab')!;
+    const review = scenario === 'review';
+    entry.cliState = review ? 'ready-for-review' : 'needs-input';
+    entry.lastEvent = { name: review ? 'stop' : 'notification', seq: 5, at: 123 };
+    entry.pendingUserQuestions = scenario === 'cached' || review ? [...oldQuestions, ...newQuestions] : [];
+    mocks.snapshot.mockResolvedValue({ pendingUserQuestions: scenario === 'before-poll' ? newQuestions : [] });
+    await internal.sendWebPush('tab', entry, review ? 'review' : 'needs-input');
+    const payload = JSON.parse(mocks.send.mock.calls[0][1]);
+    expect(getSessionCwd).toHaveBeenCalledWith('tmux');
+    expect(payload.workspaceDir).toBe('/source');
+    const question = scenario === 'cached' || scenario === 'before-poll';
+    expect(JSON.parse(payload.notificationId)).toEqual([
+      'ws', 'tab', 'claude', 'old-session', question ? 'question' : entry.cliState, question ? 'new-question' : '123:5',
+    ]);
+    expect(payload.body).toBe(question ? '新问题' : 'Agent');
+  });
 });

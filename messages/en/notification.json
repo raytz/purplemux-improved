@@ -1,4 +1,8 @@
 {
+  "centerTitle": "Notification center",
+  "historyEmpty": "No notifications yet.",
+  "historyUnavailable": "Saved notifications are unavailable on this device.",
+  "sourceUnavailable": "Could not open the source session.",
   "unknownWorkspace": "Unknown project",
   "title": "Notifications",
   "empty": "No sessions..",

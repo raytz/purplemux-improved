@@ -7,6 +7,7 @@ import useWorkspaceStore from '@/hooks/use-workspace-store';
 import useConfigStore from '@/hooks/use-config-store';
 import { navigateToTab, useLayoutStore } from '@/hooks/use-layout';
 import { findPane } from '@/lib/layout-tree';
+import { recordNotification, snapshotNotification } from '@/hooks/use-notification-history';
 
 const truncate = (s: string, n: number): string =>
   s.length <= n ? s : s.slice(0, n).trimEnd() + '…';
@@ -44,6 +45,7 @@ const useToastNotification = () => {
         const workspaceId = tab.workspaceId;
         const title = `${t('notification', 'toastCompleteTitle')} · ${wsName}`;
 
+        recordNotification(snapshotNotification(tabId, tab, title, body));
         toast.success(title, {
           id: toastIdFor(tabId),
           description: body,

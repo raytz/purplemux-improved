@@ -4,6 +4,7 @@ import type { ITabState } from '@/hooks/use-tab-store';
 import useConfigStore from '@/hooks/use-config-store';
 import { navigateToTab } from '@/hooks/use-layout';
 import isElectron from '@/hooks/use-is-electron';
+import { recordNotification, snapshotNotification } from '@/hooks/use-notification-history';
 
 interface IElectronAPI {
   showNotification: (title: string, body: string, notificationId?: string) => Promise<boolean>;
@@ -63,13 +64,12 @@ const useNativeNotification = () => {
         const body = tab.lastUserMessage
           ? tab.lastUserMessage.slice(0, 100)
           : tab.tabName || tabId;
-        if (tab.cliState === 'ready-for-review') {
-          api.showNotification('Task Complete', body);
-          lastNotifiedTabId = tabId;
-          lastNotifiedWorkspaceId = tab.workspaceId;
-          notified = true;
-        } else if (tab.cliState === 'needs-input' && !tab.pendingUserQuestions?.length) {
-          api.showNotification('Input Required', body);
+        if (tab.cliState === 'ready-for-review' || (tab.cliState === 'needs-input' && !tab.pendingUserQuestions?.length)) {
+          const title = tab.cliState === 'ready-for-review' ? 'Task Complete' : 'Input Required';
+          const entry = snapshotNotification(tabId, tab, title, body);
+          void api.showNotification(title, body).then((shown) => {
+            if (shown) recordNotification(entry);
+          }).catch(() => {});
           lastNotifiedTabId = tabId;
           lastNotifiedWorkspaceId = tab.workspaceId;
           notified = true;

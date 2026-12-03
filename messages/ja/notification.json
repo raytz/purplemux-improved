@@ -1,4 +1,8 @@
 {
+  "centerTitle": "通知センター",
+  "historyEmpty": "通知はまだありません。",
+  "historyUnavailable": "この端末では保存済みの通知を読み込めません。",
+  "sourceUnavailable": "通知元のセッションを開けませんでした。",
   "unknownWorkspace": "不明なプロジェクト",
   "searchPlaceholder": "セッションを検索…",
   "searchHint": "ルートプロジェクト、プロジェクト、タブ名、セッション ID、履歴",

@@ -5,6 +5,7 @@ import useTabStore from '@/hooks/use-tab-store';
 import useWorkspaceStore from '@/hooks/use-workspace-store';
 import { navigateToTab } from '@/hooks/use-layout';
 import { showQuestionNativeNotification } from '@/hooks/use-native-notification';
+import { recordNotification, snapshotNotification } from '@/hooks/use-notification-history';
 
 const seen = new Map<string, Set<string>>();
 const activeToasts = new Set<string>();
@@ -29,6 +30,7 @@ const syncQuestionNotifications = () => {
       const workspaceName = useWorkspaceStore.getState().workspaces.find((ws) => ws.id === tab.workspaceId)?.name ?? tab.workspaceId;
       const title = `${t('notification', 'questionRequiredTitle')} · ${workspaceName}`;
       const description = question.question.length > 160 ? `${question.question.slice(0, 160)}…` : question.question;
+      recordNotification(snapshotNotification(tabId, tab, title, description, question.id));
       toast.warning(title, {
         id: toastId,
         description,

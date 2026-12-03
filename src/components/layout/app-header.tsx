@@ -15,6 +15,7 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import SystemResources from '@/components/layout/system-resources';
+import NotificationCenter from '@/components/features/workspace/notification-center';
 import { useNotificationCount } from '@/components/features/workspace/notification-sheet';
 import EditWorkspaceDialog from '@/components/features/workspace/edit-workspace-dialog';
 
@@ -73,6 +74,7 @@ const AppHeader = ({ onMenuOpen, workspaceId, workspaceName }: IAppHeaderProps) 
       <TooltipProvider>
         <div className="flex shrink-0 items-center gap-1">
           <SystemResources mobile />
+          <NotificationCenter mobile />
           <AlertDialog>
             <Tooltip>
               <TooltipTrigger

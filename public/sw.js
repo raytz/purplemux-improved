@@ -1,3 +1,9 @@
+try {
+  importScripts('/notification-history.js');
+} catch (error) {
+  console.warn('Notification history unavailable', error);
+}
+
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => {
   e.waitUntil(self.clients.claim());
@@ -22,7 +28,13 @@ self.addEventListener('push', (event) => {
     },
   };
 
-  event.waitUntil(self.registration.showNotification(title, options));
+  event.waitUntil(self.registration.showNotification(title, options).then(async () => {
+    if (!data.workspaceId || !data.tabId) return;
+    await self.notificationHistory?.save({
+      ...options.data, agentSessionId: options.data.claudeSessionId, title, body: options.body,
+      id: data.notificationId || crypto.randomUUID(), sentAt: Date.now(),
+    }).catch(() => {});
+  }));
 });
 
 self.addEventListener('message', (event) => {

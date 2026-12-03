@@ -1,4 +1,8 @@
 {
+  "centerTitle": "通知中心",
+  "historyEmpty": "目前沒有通知",
+  "historyUnavailable": "目前裝置無法讀取已儲存的通知。",
+  "sourceUnavailable": "無法開啟這則通知的來源工作階段。",
   "unknownWorkspace": "未知專案",
   "searchPlaceholder": "搜尋工作階段…",
   "searchHint": "根專案、專案、Tab 標題、工作階段 ID 或歷史摘要",

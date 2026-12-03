@@ -1,4 +1,8 @@
 {
+  "centerTitle": "Central de notificações",
+  "historyEmpty": "Ainda não há notificações.",
+  "historyUnavailable": "As notificações salvas estão indisponíveis neste dispositivo.",
+  "sourceUnavailable": "Não foi possível abrir a sessão de origem.",
   "unknownWorkspace": "Projeto desconhecido",
   "searchPlaceholder": "Buscar sessões…",
   "searchHint": "Projeto raiz, projeto, título da aba, ID da sessão ou histórico",

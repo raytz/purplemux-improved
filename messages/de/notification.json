@@ -1,4 +1,8 @@
 {
+  "centerTitle": "Benachrichtigungszentrale",
+  "historyEmpty": "Noch keine Benachrichtigungen.",
+  "historyUnavailable": "Gespeicherte Benachrichtigungen sind auf diesem Gerät nicht verfügbar.",
+  "sourceUnavailable": "Die zugehörige Sitzung konnte nicht geöffnet werden.",
   "unknownWorkspace": "Unbekanntes Projekt",
   "searchPlaceholder": "Sitzungen suchen…",
   "searchHint": "Stammprojekt, Projekt, Tab-Titel, Sitzungs-ID oder Verlauf",
