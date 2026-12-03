@@ -24,12 +24,25 @@ const StatusIcon = ({ status }: { status: ITimelineTaskProgress['status'] }) => 
 
 const TaskProgressItem = ({ entry }: ITaskProgressItemProps) => {
   if (entry.action === 'replace') {
-    return <div className="space-y-1 py-1">{entry.tasks?.map((task) => (
-      <div key={task.taskId} className="flex items-start gap-1.5 text-xs text-muted-foreground">
-        <span className="mt-0.5 shrink-0"><StatusIcon status={task.status} /></span>
-        <span>{task.subject}</span>
+    const tasks = entry.tasks ?? [];
+    return (
+      <div className="space-y-1 py-1">
+        {entry.source === 'codex-plan' && (
+          <div lang="en" className="flex flex-wrap items-baseline gap-x-1.5 text-xs font-medium">
+            Updated Plan{' '}
+            <span className="font-normal tabular-nums text-muted-foreground">
+              · {tasks.filter((task) => task.status === 'completed').length}/{tasks.length} complete
+            </span>
+          </div>
+        )}
+        {tasks.map((task) => (
+          <div key={task.taskId} className="flex items-start gap-1.5 text-xs text-muted-foreground">
+            <span className="mt-0.5 shrink-0"><StatusIcon status={task.status} /></span>
+            <span>{task.subject}</span>
+          </div>
+        ))}
       </div>
-    ))}</div>;
+    );
   }
   const label =
     entry.action === 'create'

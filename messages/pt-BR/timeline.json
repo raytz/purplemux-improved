@@ -5,6 +5,7 @@
   "discussQuestions": "Conversar sobre estas perguntas",
   "toolResultTruncated": "Parte do conteúdo foi omitida ou truncada. O resultado completo permanece no registro da sessão.",
   "toolResultRaw": "Resultado original",
+  "execWrapperDetails": "Scripts externos e suas saídas",
   "toolResultError": "A ferramenta retornou um erro",
   "toolResultExitCode": "Código de saída {code}",
   "toolResultDuration": "Duração de {seconds} s",

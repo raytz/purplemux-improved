@@ -286,6 +286,8 @@ export interface ITimelineApprovalRequest {
 }
 
 export interface ITimelineExecCommandStream {
+  source?: 'completed-item';
+  parentCallId?: string;
   id: string;
   type: 'exec-command-stream';
   timestamp: number;

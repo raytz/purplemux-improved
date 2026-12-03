@@ -6,7 +6,7 @@ import type {
 
 type TGroupedItem =
   | { type: 'entry'; id: string; entry: ITimelineEntry }
-  | { type: 'tool-group'; id: string; toolCalls: ITimelineToolCall[]; toolResults: ITimelineToolResult[] };
+  | { type: 'tool-group'; id: string; toolCalls: ITimelineToolCall[]; toolResults: ITimelineToolResult[]; execWrappers?: ITimelineToolCall[] };
 
 type TAdaptedToolGroupEntry = {
   calls: ITimelineToolCall[];
@@ -39,6 +39,17 @@ const adaptExecCommandToToolGroup = (
   entry: ITimelineExecCommandStream,
 ): TAdaptedToolGroupEntry => {
   const command = entry.parsedCommand ?? entry.command;
+  if (entry.source === 'completed-item') {
+    const toolUseId = `command-item:${entry.id}`;
+    return toAdaptedToolGroupEntry({
+      id: entry.id, type: 'tool-call', timestamp: entry.timestamp, toolUseId,
+      toolName: 'Bash', summary: command.trim() ? `$ ${command}` : 'Bash', status: entry.status,
+    }, {
+      id: `${entry.id}:result`, type: 'tool-result', timestamp: entry.timestamp, toolUseId,
+      isError: entry.status === 'error', summary: summarizeToolOutput(entry.stdout),
+      output: entry.stdout, outputFormat: 'text', outputTruncated: entry.truncated,
+    });
+  }
   const outputSummary = summarizeToolOutput(entry.status === 'error' ? entry.stderr || entry.stdout : entry.stdout);
   const lineCountMatch = outputSummary.match(/^(\d+) lines$/);
   const summary = entry.status === 'success' && lineCountMatch
@@ -303,18 +314,24 @@ export const groupTimelineEntries = (entries: ITimelineEntry[]): TGroupedItem[] 
   const result: TGroupedItem[] = [];
   let toolCallBuffer: ITimelineToolCall[] = [];
   let toolResultBuffer: ITimelineToolResult[] = [];
+  const parentCallIds = new Set<string>();
 
   const flushToolBuffer = () => {
     if (toolCallBuffer.length > 0) {
+      const execWrappers = parentCallIds.size ? toolCallBuffer.filter((call) =>
+        (call.toolName === 'exec' || call.toolName === 'functions.exec') && parentCallIds.has(call.toolUseId)) : [];
+      const wrappers = new Set(execWrappers);
       result.push({
         type: 'tool-group',
         id: toolCallBuffer[0].id,
-        toolCalls: [...toolCallBuffer],
+        toolCalls: wrappers.size ? toolCallBuffer.filter((call) => !wrappers.has(call)) : toolCallBuffer,
+        ...(execWrappers.length ? { execWrappers } : {}),
         toolResults: [...toolResultBuffer],
       });
       toolCallBuffer = [];
-      toolResultBuffer = [];
     }
+    toolResultBuffer = [];
+    parentCallIds.clear();
   };
 
   for (const entry of entries) {
@@ -325,6 +342,7 @@ export const groupTimelineEntries = (entries: ITimelineEntry[]): TGroupedItem[] 
     } else {
       const adapted = getAdaptedToolGroupEntry(entry);
       if (adapted) {
+        if (entry.type === 'exec-command-stream' && entry.parentCallId) parentCallIds.add(entry.parentCallId);
         toolCallBuffer.push(...adapted.calls);
         toolResultBuffer.push(...adapted.results);
         continue;
