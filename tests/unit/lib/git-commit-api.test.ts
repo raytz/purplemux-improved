@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NextApiRequest, NextApiResponse } from 'next';
-const mocks = vi.hoisted(() => ({ exists: vi.fn(), cwd: vi.fn(), inspect: vi.fn(), generate: vi.fn(), commit: vi.fn() }));
+const mocks = vi.hoisted(() => ({ exists: vi.fn(), cwd: vi.fn(), inspect: vi.fn(), generate: vi.fn(), commit: vi.fn(), conversation: vi.fn() }));
+vi.mock('@/lib/git-commit-conversation', () => ({ getCommitConversation: mocks.conversation }));
 vi.mock('@/lib/tmux', () => ({ hasSession: mocks.exists, getSessionCwd: mocks.cwd }));
 vi.mock('@/lib/git-commit', async (original) => ({
   ...await original<typeof import('@/lib/git-commit')>(),
@@ -31,7 +32,10 @@ describe('Git commit API', () => {
     expect((await call({ action: 'inspect' })).json).toHaveBeenCalledWith({ snapshot, files: ['file.txt'] });
     mocks.generate.mockResolvedValue({ snapshot, ...message, truncated: false });
     expect((await call({ action: 'generate', locale: 'zh-CN' })).status).toHaveBeenCalledWith(200);
-    expect(mocks.generate).toHaveBeenCalledWith('/repo', 'zh-CN');
+    expect(mocks.generate).toHaveBeenCalledWith('/repo', 'zh-CN', expect.any(Function));
+    expect(mocks.conversation).not.toHaveBeenCalled();
+    await mocks.generate.mock.calls[0][2]();
+    expect(mocks.conversation).toHaveBeenCalledWith('pmux-test');
     expect(mocks.commit).not.toHaveBeenCalled();
     await call({ action: 'commit', snapshot, message });
     expect(mocks.commit).toHaveBeenCalledWith('/repo', snapshot, message);
