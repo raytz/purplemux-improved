@@ -19,8 +19,8 @@ const AppUpdateSettings = ({ compact = false }: { compact?: boolean }) => {
   if (compact && !available && !state?.error && !['downloading', 'blocked', 'restarting'].includes(state?.phase || '')) return null;
   return (
     <section aria-label={t('title')} className={compact ? 'shrink-0 border-b bg-muted px-3 py-2' : 'space-y-3'}>
-      <div className={compact ? 'flex flex-wrap items-center justify-between gap-3' : 'flex flex-col items-stretch justify-between gap-3 sm:flex-row sm:items-center'}>
-        <div className={compact ? 'min-w-0 flex-1 basis-48 space-y-1' : 'min-w-0 flex-1 space-y-1'}>
+      <div className={compact ? 'flex flex-wrap items-center justify-between gap-3' : 'space-y-3'}>
+        <div className={compact ? 'min-w-0 flex-1 basis-48 space-y-1' : 'space-y-1'}>
           <p className="text-sm font-medium">{compact && available ? t('available', { version: state!.latestVersion! }) : t('title')}</p>
           {!compact && <p className="text-sm text-muted-foreground">{t(desktop ? 'desktopDescription' : 'serverDescription')}</p>}
           {state && <p className="text-xs text-muted-foreground" role="status">

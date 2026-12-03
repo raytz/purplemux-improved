@@ -62,6 +62,12 @@ it('accumulates choices and per-question text locally, preserves a failed draft,
   expect(container.querySelector('[role=status]')?.textContent).toBe('timeline.replySent');
 });
 
+it('shows a legacy multi-question summary once outside the individual questions', async () => {
+  await render({ ...entry, status: 'success', answer: 'Native answer' });
+  expect(container.textContent?.match(/Native answer/g)).toHaveLength(1);
+  for (const field of container.querySelectorAll('fieldset')) expect(field.textContent).not.toContain('Native answer');
+});
+
 it('offers the terminal for duplicate questions without connecting', async () => {
   request.mockClear();
   await render({ ...entry, id: 'duplicate', questions: [entry.questions[0], { ...entry.questions[0], header: 'Other' }] });
