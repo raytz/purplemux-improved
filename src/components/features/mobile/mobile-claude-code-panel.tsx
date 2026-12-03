@@ -328,6 +328,7 @@ const MobileClaudeCodePanel = ({
 
       <div className="min-h-0 flex-1">
         <TimelineView
+          onOpenTerminal={onCheckTerminal}
           cwd={cwd}
           entries={entries}
           tasks={tasks}

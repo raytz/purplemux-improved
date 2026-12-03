@@ -40,6 +40,7 @@ interface ITimelineViewProps {
   tasks: ITaskItem[];
   sessionId: string | null;
   sessionName?: string;
+  onOpenTerminal?: () => void;
   tabId?: string;
   cwd?: string;
   initMeta?: IInitMeta;
@@ -103,7 +104,9 @@ const SessionExitItem = () => {
   );
 };
 
-const TimelineEntryRenderer = ({ entry, sessionName, tabId, sessionId }: { entry: ITimelineEntry; sessionName?: string; tabId?: string; sessionId: string | null }) => {
+const TimelineEntryRenderer = ({ entry, sessionName, tabId, sessionId, onOpenTerminal }: {
+  entry: ITimelineEntry; sessionName?: string; tabId?: string; sessionId: string | null; onOpenTerminal?: () => void;
+}) => {
   switch (entry.type) {
     case 'user-message':
       return <UserMessageItem entry={entry} />;
@@ -116,7 +119,7 @@ const TimelineEntryRenderer = ({ entry, sessionName, tabId, sessionId }: { entry
     case 'plan':
       return <PlanItem entry={entry} sessionName={sessionName} />;
     case 'ask-user-question':
-      return <AskUserQuestionItem entry={entry} sessionName={sessionName} tabId={tabId} agentSessionId={sessionId} />;
+      return <AskUserQuestionItem entry={entry} sessionName={sessionName} tabId={tabId} agentSessionId={sessionId} onOpenTerminal={onOpenTerminal} />;
     case 'task-progress':
       return <TaskProgressItem entry={entry} />;
     case 'interrupt':
@@ -224,6 +227,7 @@ const TimelineView = ({
   tasks,
   sessionId,
   sessionName,
+  onOpenTerminal,
   tabId,
   cwd,
   initMeta,
@@ -572,9 +576,9 @@ const TimelineView = ({
                 className="px-4 py-1.5"
               >
                 {item.type === 'tool-group' ? (
-                  <ToolGroupItem toolCalls={item.toolCalls} toolResults={item.toolResults} />
+                  <ToolGroupItem toolCalls={item.toolCalls} toolResults={item.toolResults} execWrappers={item.execWrappers} />
                 ) : (
-                  <TimelineEntryRenderer entry={item.entry} sessionName={sessionName} tabId={tabId} sessionId={sessionId} />
+                  <TimelineEntryRenderer entry={item.entry} sessionName={sessionName} tabId={tabId} sessionId={sessionId} onOpenTerminal={onOpenTerminal} />
                 )}
               </div>
             ))}

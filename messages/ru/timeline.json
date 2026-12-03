@@ -1,6 +1,11 @@
 {
+  "answerTooLong": "Общая длина ответа не должна превышать {limit} символов.",
+  "replySent": "Ответ отправлен. Ожидание Claude…",
+  "customAnswer": "Введите свой ответ",
+  "discussQuestions": "Обсудить эти вопросы",
   "toolResultTruncated": "Часть содержимого пропущена или обрезана. Полный результат сохранён в журнале сеанса.",
   "toolResultRaw": "Исходный результат",
+  "execWrapperDetails": "Скрипты-обёртки и их вывод",
   "toolResultError": "Инструмент вернул ошибку",
   "toolResultExitCode": "Код выхода {code}",
   "toolResultDuration": "Длительность {seconds} с",

@@ -1,6 +1,11 @@
 {
+  "answerTooLong": "Keep the combined answer within {limit} characters.",
+  "replySent": "Reply sent. Waiting for Claude…",
+  "customAnswer": "Type your answer",
+  "discussQuestions": "Chat about these questions",
   "toolResultTruncated": "Some content was omitted or truncated. The full result remains in the session log.",
   "toolResultRaw": "Raw result",
+  "execWrapperDetails": "Wrapper scripts and output",
   "toolResultError": "Tool returned an error",
   "toolResultExitCode": "Exit code {code}",
   "toolResultDuration": "Duration {seconds}s",

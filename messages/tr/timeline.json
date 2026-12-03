@@ -1,6 +1,11 @@
 {
+  "answerTooLong": "Yanıtın toplam uzunluğu {limit} karakteri aşamaz.",
+  "replySent": "Yanıt gönderildi. Claude bekleniyor…",
+  "customAnswer": "Yanıtınızı yazın",
+  "discussQuestions": "Bu sorular hakkında sohbet et",
   "toolResultTruncated": "İçeriğin bir kısmı atlandı veya kısaltıldı. Tam sonuç oturum günlüğünde saklanır.",
   "toolResultRaw": "Ham sonuç",
+  "execWrapperDetails": "Sarmalayıcı betikler ve çıktıları",
   "toolResultError": "Araç bir hata döndürdü",
   "toolResultExitCode": "Çıkış kodu {code}",
   "toolResultDuration": "Süre {seconds} sn",

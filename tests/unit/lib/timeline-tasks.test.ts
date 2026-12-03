@@ -65,8 +65,21 @@ describe('unified task checklist', () => {
   it('does not apply a failed plan update', () => {
     const entries = parseCodexContent([codex([{ step: 'Failed', status: 'pending' }]), JSON.stringify({ type: 'response_item', payload: { type: 'function_call_output', call_id: 'plan1', output: 'Error: invalid plan' } })].join('\n'));
     const result = entries.find((entry) => entry.type === 'tool-result');
-    if (result?.type === 'tool-result') result.isError = true;
-    expect(result).toBeDefined();
+    expect(result).toMatchObject({ isError: true });
     expect(collectTimelineTasks(entries)).toEqual([]);
+  });
+  it('consumes successful direct and script plan receipts', () => {
+    const records = [
+      codex([]),
+      JSON.stringify({ type: 'response_item', payload: { type: 'function_call_output', call_id: 'plan1', output: 'Plan updated' } }),
+      JSON.stringify({ type: 'response_item', payload: { type: 'custom_tool_call', name: 'exec', call_id: 'plan2',
+        status: 'completed', input: 'await tools.update_plan({plan:[]})' } }),
+      JSON.stringify({ type: 'response_item', payload: { type: 'custom_tool_call_output', call_id: 'plan2', output: 'ok' } }),
+    ];
+    expect(parseCodexContent(records.join('\n')).map((entry) => entry.type)).toEqual(['task-progress', 'task-progress']);
+  });
+  it('allocates distinct fallback IDs for blank or repeated keys', () => {
+    const tasks = parseTaskSnapshot(['', '1', ' ', '1'].map((task_id) => ({ task_id, step: 'task' })));
+    expect(tasks?.map((task) => task.taskId)).toEqual(['2', '1', '3', '4']);
   });
 });

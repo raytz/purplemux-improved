@@ -320,6 +320,7 @@ const ClaudeCodePanel = ({
       )}
       <div className="min-h-0 flex-1">
         <TimelineView
+          onOpenTerminal={onClose}
           cwd={cwd}
           entries={entries}
           tasks={tasks}

@@ -1,6 +1,11 @@
 {
+  "answerTooLong": "选项和文字合计最多 {limit} 个字符。",
+  "replySent": "答复已送达，等待 Claude 返回结果…",
+  "customAnswer": "输入你的回答",
+  "discussQuestions": "和 Claude 讨论这些问题",
   "toolResultTruncated": "部分内容已省略或截断，完整结果保留在会话日志中。",
   "toolResultRaw": "原始结果",
+  "execWrapperDetails": "查看外层脚本及其输出",
   "toolResultError": "工具返回错误",
   "toolResultExitCode": "退出码 {code}",
   "toolResultDuration": "耗时 {seconds} 秒",

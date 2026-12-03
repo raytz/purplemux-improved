@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import useTimeline from '@/hooks/use-timeline';
 import { InputQueue, type IQueuedInput } from '@/lib/input-queue';
 import { clearTimelineDisplaySnapshot, getTimelineDisplaySnapshot, saveTimelineDisplaySnapshot, timelineDisplayKey } from '@/lib/timeline-display-cache';
-import type { ITimelineUserMessage, TTimelineServerMessage } from '@/types/timeline';
+import type { ITimelineExecCommandStream, ITimelineUserMessage, TTimelineServerMessage } from '@/types/timeline';
 
 class Socket {
   static OPEN = 1;
@@ -47,6 +47,21 @@ afterEach(async () => {
 });
 
 describe('timeline cached display and revalidation', () => {
+  it.each([false, true])('retains the completed item across separate append messages (modern first: %s)', async (modernFirst) => {
+    await act(async () => root.render(createElement(Harness)));
+    const legacy: ITimelineExecCommandStream = { id: 'legacy', callId: 'cmd', type: 'exec-command-stream',
+      timestamp: 1, command: 'pwd', stdout: '', status: 'success', truncated: false };
+    const modern: ITimelineExecCommandStream = { ...legacy, id: 'modern', source: 'completed-item',
+      parentCallId: 'outer', stdout: 'one\ntwo\n' };
+    const [first, second] = modernFirst ? [modern, legacy] : [legacy, modern];
+    const answer = { id: 'answer', type: 'assistant-message' as const, timestamp: 2, markdown: 'done' };
+    await act(async () => Socket.instances[0].message({ type: 'timeline:append', entries: [first, answer] }));
+    await act(async () => Socket.instances[0].message({ type: 'timeline:append', entries: [second] }));
+    expect(state.entries).toEqual([{ ...modern, id: first.id }, answer]);
+    const end = { id: 'end', type: 'turn-end' as const, timestamp: 3 };
+    await act(async () => Socket.instances[0].message({ type: 'timeline:append', entries: [end, { ...legacy, id: 'next' }] }));
+    expect(state.entries.at(-1)).toMatchObject({ id: 'next', stdout: '' });
+  });
   it('restores the original queued timestamp after mounting and remounting, then uses the native receipt time', async () => {
     vi.useFakeTimers();
     const createdAt = Date.parse('2026-10-21T10:00:00Z');

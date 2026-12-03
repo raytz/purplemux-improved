@@ -4,6 +4,7 @@ import fs from 'fs/promises';
 import { describe, expect, it } from 'vitest';
 import { CodexParser, parseCodexContent, readCodexEntriesBefore, readTailCodexEntries } from '@/lib/session-parser-codex';
 import { UPLOADS_DIR } from '@/lib/uploads-store';
+import { groupTimelineEntries } from '@/lib/timeline-tool-groups';
 
 const codexUserLine = (idx: number) => JSON.stringify({
   timestamp: `2026-05-02T07:37:${String(idx).padStart(2, '0')}.000Z`,
@@ -15,6 +16,84 @@ const codexUserLine = (idx: number) => JSON.stringify({
 });
 
 describe('parseCodexContent', () => {
+  it('shows completed command items and retains the exec wrapper across history and incremental reads', async () => {
+    const record = (type: string, payload: unknown) => JSON.stringify({ type, payload }) + '\n';
+    const wrapper = record('response_item', { type: 'custom_tool_call', name: 'exec', call_id: 'outer',
+      status: 'completed', input: 'text((await tools.exec_command({workdir:load("w"),cmd:`pwd; ls`})).output)' });
+    const completed = (id: string, exitCode: number) => record('event_msg', { type: 'item_completed', item: {
+      type: 'CommandExecution', id, parent_call_id: 'outer', command: ['/usr/bin/bash', '-lc', 'pwd; ls'], parsed_cmd: [{ cmd: 'pwd' }],
+      exit_code: exitCode, duration: { secs: 0, nanos: 200000000 }, aggregated_output: 'first\nsecond\n',
+      status: exitCode === 0 ? 'completed' : 'failed',
+    } });
+    const raw = 'Script completed\nWall time 0.2 seconds\nOutput:\n';
+    const output = record('response_item', { type: 'custom_tool_call_output', call_id: 'outer',
+      output: [{ type: 'input_text', text: raw }] });
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codex-exec-display-'));
+    const file = path.join(dir, 'session.jsonl');
+    try {
+      await fs.writeFile(file, wrapper);
+      const parser = new CodexParser(file);
+      const initial = await parser.parseTurn();
+      expect(groupTimelineEntries(initial.entries)[0]).toMatchObject({ toolCalls: [{ toolName: 'exec' }] });
+      await fs.appendFile(file, completed('cmd1', 0) + completed('cmd2', 1));
+      const commands = await parser.parseIncremental();
+      await fs.appendFile(file, output);
+      const final = await parser.parseIncremental();
+      const groups = (entries: Parameters<typeof groupTimelineEntries>[0]) => {
+        expect(groupTimelineEntries(entries)).toMatchObject([{
+          toolCalls: [{ toolName: 'Bash', summary: '$ pwd; ls', status: 'success' }, { status: 'error' }],
+          toolResults: [{ output: 'first\nsecond\n' }, { isError: true }, { toolUseId: 'outer', output: raw }],
+          execWrappers: [{ toolUseId: 'outer', input: expect.stringContaining('load("w")') }],
+        }]);
+      };
+      groups([...initial.entries, ...commands.newEntries, ...final.newEntries]);
+      groups((await parser.parseTurn()).entries);
+      expect(groupTimelineEntries(commands.newEntries)[0]).not.toHaveProperty('execWrappers');
+      const overlapping = wrapper + output + wrapper.replace('outer', 'other') + completed('cmd', 0);
+      expect(groupTimelineEntries(parseCodexContent(overlapping))[0]).toMatchObject({
+        toolCalls: [{ toolUseId: 'other' }, { toolName: 'Bash' }], execWrappers: [{ toolUseId: 'outer' }],
+      });
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+  it.each([undefined, 'same-id'])('keeps the command and its own output on ID collision (parent %s)', (parent) => {
+    const entries = parseCodexContent([
+      { type: 'response_item', payload: { type: 'custom_tool_call', name: 'exec', call_id: 'same-id', input: '' } },
+      { type: 'event_msg', payload: { type: 'item_completed', item: { type: 'CommandExecution', id: 'same-id',
+        parent_call_id: parent, command: ['/bin/bash', '-lc', 'echo hi', 'extra'], aggregated_output: 'hi', exit_code: 0 } } },
+      { type: 'response_item', payload: { type: 'custom_tool_call_output', call_id: 'same-id', output: 'script output' } },
+    ].map((row) => JSON.stringify(row)).join('\n'));
+    const [group] = groupTimelineEntries(entries);
+    if (group.type !== 'tool-group') throw Error('Missing tool group');
+    expect(group.toolCalls.map((call) => call.toolName)).toEqual(parent ? ['Bash'] : ['exec', 'Bash']);
+    expect(group.execWrappers?.length ?? 0).toBe(parent ? 1 : 0);
+    const bash = group.toolCalls.find((call) => call.toolName === 'Bash')!;
+    expect(bash.summary).toBe('$ echo hi extra');
+    expect(group.toolResults.find((result) => result.toolUseId === bash.toolUseId)?.output).toBe('hi');
+    expect(group.toolResults.find((result) => result.toolUseId === 'same-id')?.output).toBe('script output');
+  });
+  it.each(['modern-first', 'legacy-first'])('deduplicates both command event formats %s', (order) => {
+    const begin = { type: 'exec_command_begin', call_id: 'cmd', command: ['bash', '-c', 'echo hi', 'extra'] };
+    const end = { type: 'exec_command_end', call_id: 'cmd', status: 'completed' };
+    const modern = { type: 'item_completed', item: { type: 'CommandExecution', id: 'cmd',
+      command: begin.command, status: 'completed', parent_call_id: 'outer', aggregated_output: 'one\ntwo\n' } };
+    const events = order === 'modern-first' ? [modern, begin, end] : [begin, end, modern];
+    const wrapper = { type: 'response_item', payload: { type: 'custom_tool_call', name: 'exec', call_id: 'outer' } };
+    const entries = parseCodexContent([wrapper, ...events.map((payload) => ({ type: 'event_msg', payload }))]
+      .map((record) => JSON.stringify(record)).join('\n'));
+    expect(groupTimelineEntries(entries)).toMatchObject([{
+      toolCalls: [{ toolName: 'Bash', summary: '$ echo hi extra', status: 'success' }],
+      toolResults: [{ output: 'one\ntwo\n' }], execWrappers: [{ toolUseId: 'outer' }],
+    }]);
+  });
+  it.each(['timeout', 'interrupted', undefined])('shows an empty command with unknown or failed status %s', (status) => {
+    const entries = parseCodexContent(JSON.stringify({ type: 'event_msg', payload: { type: 'item_completed',
+      item: { type: 'CommandExecution', id: 'cmd', command: [], status, aggregated_output: 'partial output' } } }));
+    expect(groupTimelineEntries(entries)[0]).toMatchObject({
+      toolCalls: [{ summary: 'Bash', status: 'error' }], toolResults: [{ isError: true, output: 'partial output' }],
+    });
+  });
   it('renders asynchronous questions without treating acceptance as an answer', () => {
     const entries = parseCodexContent([
       { type: 'response_item', payload: { type: 'function_call', name: 'request_user_input_async', call_id: 'question-1',

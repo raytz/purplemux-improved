@@ -8,6 +8,7 @@ import type { ITimelineToolCall, ITimelineToolResult } from '@/types/timeline';
 interface IToolGroupItemProps {
   toolCalls: ITimelineToolCall[];
   toolResults: ITimelineToolResult[];
+  execWrappers?: ITimelineToolCall[];
 }
 
 const getGroupDescriptionTags = (toolCalls: ITimelineToolCall[]): string[] => {
@@ -22,12 +23,19 @@ const getGroupDescriptionTags = (toolCalls: ITimelineToolCall[]): string[] => {
   return tags;
 };
 
-const ToolGroupItem = ({ toolCalls, toolResults }: IToolGroupItemProps) => {
+const ToolGroupItem = ({ toolCalls, toolResults, execWrappers }: IToolGroupItemProps) => {
   const t = useTranslations('timeline');
-  const hasPending = toolCalls.some((tc) => tc.status === 'pending');
+  const hasPending = toolCalls.some((call) => call.status === 'pending')
+    || !!execWrappers?.some((call) => call.status === 'pending');
+  const [wasPending, setWasPending] = useState(hasPending);
   const [isExpanded, setIsExpanded] = useState(hasPending);
+  const [showWrappers, setShowWrappers] = useState(false);
 
   const resultMap = useMemo(() => new Map(toolResults.map((r) => [r.toolUseId, r])), [toolResults]);
+  if (hasPending !== wasPending) {
+    setWasPending(hasPending);
+    if (hasPending) setIsExpanded(true);
+  }
 
   const headerText = (() => {
     if (hasPending) return t('commandsRunning', { count: toolCalls.length });
@@ -40,6 +48,7 @@ const ToolGroupItem = ({ toolCalls, toolResults }: IToolGroupItemProps) => {
   return (
     <div className="animate-in fade-in duration-150">
       <button
+        aria-expanded={isExpanded}
         className="flex w-full items-center gap-1.5 py-1 text-xs text-muted-foreground hover:text-foreground transition-colors"
         onClick={() => setIsExpanded((prev) => !prev)}
       >
@@ -61,6 +70,17 @@ const ToolGroupItem = ({ toolCalls, toolResults }: IToolGroupItemProps) => {
               result={resultMap.get(call.toolUseId)}
             />
           ))}
+          {execWrappers && (
+            <details open={showWrappers}>
+              <summary className="w-fit cursor-pointer text-xs text-muted-foreground"
+                onClick={(event) => { event.preventDefault(); setShowWrappers((prev) => !prev); }}>
+                {t('execWrapperDetails')}
+              </summary>
+              {showWrappers && execWrappers.map((call) => (
+                <ToolCallItem key={call.id} entry={call} result={resultMap.get(call.toolUseId)} />
+              ))}
+            </details>
+          )}
         </div>
       )}
     </div>

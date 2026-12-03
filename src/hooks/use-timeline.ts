@@ -2,6 +2,7 @@ import type { IPendingUserMessageOptions } from '@/types/timeline';
 import type { IInputAttempt } from '@/lib/input-queue';
 import { collectTimelineTasks } from '@/lib/timeline-tasks';
 import { resolveAsyncQuestionAnswers } from '@/lib/async-question-answers';
+import { applyQuestionResult } from '@/lib/claude-question-result';
 import { matchesInputMessage } from '@/lib/input-message-match';
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import type {
@@ -220,6 +221,17 @@ const useTimeline = ({
     setEntries((prev) => {
       const updated = [...prev];
       for (const entry of newEntries) {
+        if (entry.type === 'exec-command-stream') {
+          const index = updated.findLastIndex((previous) => previous.type === 'turn-end' || previous.type === 'interrupt'
+            || (previous.type === 'exec-command-stream' && previous.callId === entry.callId));
+          const previous = updated[index];
+          if (previous?.type === 'exec-command-stream') {
+            if (entry.source === 'completed-item' && previous.source !== 'completed-item') {
+              updated[index] = { ...entry, id: previous.id };
+            }
+            continue;
+          }
+        }
         if (entry.type === 'user-message') {
           if (updated.some((existing) => existing.type === 'user-message' && !existing.pending
             && existing.id.startsWith('input-') && sameUserReceipt(existing, entry))) continue;
@@ -248,8 +260,8 @@ const useTimeline = ({
               (e) => e.type === 'ask-user-question' && e.toolUseId === entry.toolUseId,
             );
             if (aqIdx !== -1) {
-              const aq = updated[aqIdx] as ITimelineEntry & { type: 'ask-user-question'; status: string; answer?: string };
-              updated[aqIdx] = { ...aq, status, answer: entry.summary || undefined };
+              const question = updated[aqIdx];
+              if (question.type === 'ask-user-question') updated[aqIdx] = applyQuestionResult(question, entry);
             }
           }
         }

@@ -1,6 +1,11 @@
 {
+  "answerTooLong": "Die gesamte Antwort darf höchstens {limit} Zeichen enthalten.",
+  "replySent": "Antwort gesendet. Warten auf Claude…",
+  "customAnswer": "Eigene Antwort eingeben",
+  "discussQuestions": "Diese Fragen besprechen",
   "toolResultTruncated": "Einige Inhalte wurden ausgelassen oder gekürzt. Das vollständige Ergebnis bleibt im Sitzungsprotokoll erhalten.",
   "toolResultRaw": "Rohes Ergebnis",
+  "execWrapperDetails": "Wrapper-Skripte und Ausgabe",
   "toolResultError": "Das Werkzeug hat einen Fehler zurückgegeben",
   "toolResultExitCode": "Exit-Code {code}",
   "toolResultDuration": "Dauer {seconds} s",

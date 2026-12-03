@@ -1,6 +1,11 @@
 {
+  "answerTooLong": "선택 항목과 입력한 답변은 합계 {limit}자 이하여야 합니다.",
+  "replySent": "답변을 보냈습니다. Claude의 응답을 기다리는 중…",
+  "customAnswer": "답변 입력",
+  "discussQuestions": "질문에 대해 대화하기",
   "toolResultTruncated": "일부 내용이 생략되거나 잘렸습니다. 전체 결과는 세션 로그에 보관됩니다.",
   "toolResultRaw": "원본 결과",
+  "execWrapperDetails": "래퍼 스크립트 및 출력",
   "toolResultError": "도구에서 오류를 반환했습니다",
   "toolResultExitCode": "종료 코드 {code}",
   "toolResultDuration": "소요 시간 {seconds}초",

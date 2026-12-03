@@ -124,6 +124,7 @@ export interface ITimelineToolCall {
 }
 
 export interface ITimelineToolResult {
+  questionResult?: IClaudeQuestionResult;
   id: string;
   type: 'tool-result';
   timestamp: number;
@@ -193,6 +194,7 @@ export interface ITimelinePlan {
 export interface IAskUserQuestionOption {
   label: string;
   description: string;
+  preview?: string;
 }
 
 export interface IAskUserQuestionItem {
@@ -200,6 +202,20 @@ export interface IAskUserQuestionItem {
   header: string;
   options: IAskUserQuestionOption[];
   multiSelect: boolean;
+  kind?: 'text' | 'number';
+  description?: string;
+  placeholder?: string;
+  min?: number;
+  max?: number;
+  step?: number;
+  defaultValue?: number;
+  unit?: string;
+}
+
+export interface IClaudeQuestionResult {
+  answers: Record<string, string>;
+  notes: Record<string, string>;
+  response?: string;
 }
 
 export interface ITimelineAskUserQuestion {
@@ -210,7 +226,9 @@ export interface ITimelineAskUserQuestion {
   questions: IAskUserQuestionItem[];
   status: TToolStatus;
   answer?: string;
-  answerMode?: 'compose';
+  answerMode?: 'compose' | 'claude-form';
+  questionResult?: IClaudeQuestionResult;
+  title?: string;
   answers?: string[];
 }
 
@@ -268,6 +286,8 @@ export interface ITimelineApprovalRequest {
 }
 
 export interface ITimelineExecCommandStream {
+  source?: 'completed-item';
+  parentCallId?: string;
   id: string;
   type: 'exec-command-stream';
   timestamp: number;

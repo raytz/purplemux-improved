@@ -1,6 +1,11 @@
 {
+  "answerTooLong": "選項與文字合計最多 {limit} 個字元。",
+  "replySent": "答覆已送達，正在等待 Claude 回應…",
+  "customAnswer": "輸入你的回答",
+  "discussQuestions": "和 Claude 討論這些問題",
   "toolResultTruncated": "部分內容已省略或截斷，完整結果保留在工作階段日誌中。",
   "toolResultRaw": "原始結果",
+  "execWrapperDetails": "查看外層指令碼及其輸出",
   "toolResultError": "工具傳回錯誤",
   "toolResultExitCode": "結束代碼 {code}",
   "toolResultDuration": "耗時 {seconds} 秒",

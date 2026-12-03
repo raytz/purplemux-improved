@@ -6,6 +6,7 @@ import { nanoid } from 'nanoid';
 import { diffLines } from 'diff';
 import { parseTaskSnapshot } from '@/lib/timeline-tasks';
 import { getClaudeToolOutput } from '@/lib/claude-tool-output';
+import { applyQuestionResult, readClaudeQuestionResult } from '@/lib/claude-question-result';
 import type {
   ITimelineEntry,
   ITimelineUserMessage,
@@ -380,10 +381,14 @@ const parseSingleEntry = (raw: unknown, base: z.infer<typeof BaseEntrySchema>): 
           const questions = (input.questions as Record<string, unknown>[]).map((q) => ({
             question: String(q.question ?? ''),
             header: String(q.header ?? ''),
+            ...(q.kind === 'text' || q.kind === 'number' ? { kind: q.kind } : {}),
+            ...Object.fromEntries(['description', 'placeholder', 'unit'].filter((key) => typeof q[key] === 'string').map((key) => [key, q[key]])),
+            ...Object.fromEntries(['min', 'max', 'step', 'defaultValue'].filter((key) => typeof q[key] === 'number').map((key) => [key, q[key]])),
             options: Array.isArray(q.options)
               ? (q.options as Record<string, unknown>[]).map((o) => ({
                   label: String(o.label ?? ''),
                   description: String(o.description ?? ''),
+                  ...(typeof o.preview === 'string' && { preview: o.preview }),
                 }))
               : [],
             multiSelect: Boolean(q.multiSelect),
@@ -395,6 +400,8 @@ const parseSingleEntry = (raw: unknown, base: z.infer<typeof BaseEntrySchema>): 
             timestamp,
             toolUseId,
             questions,
+            answerMode: 'claude-form',
+            ...(typeof input.title === 'string' && { title: input.title }),
             status: 'pending' as TToolStatus,
           } satisfies ITimelineAskUserQuestion);
         } else {
@@ -516,10 +523,10 @@ const parseSingleEntry = (raw: unknown, base: z.infer<typeof BaseEntrySchema>): 
 
         const rawObj = raw as Record<string, unknown>;
         const toolUseResult = rawObj.toolUseResult as Record<string, unknown> | undefined;
-        const answers = toolUseResult?.answers as Record<string, string> | undefined;
+        const questionResult = readClaudeQuestionResult(toolUseResult);
 
-        const summaryText = answers
-          ? Object.values(answers).join(', ')
+        const summaryText = questionResult
+          ? Object.values(questionResult.answers).join(', ') || questionResult.response || ''
           : summarizeToolResult(
           c.content as string | unknown[],
           c.is_error ?? false,
@@ -532,6 +539,7 @@ const parseSingleEntry = (raw: unknown, base: z.infer<typeof BaseEntrySchema>): 
           toolUseId: c.tool_use_id,
           isError: c.is_error ?? false,
           summary: summaryText,
+          ...(questionResult && { questionResult }),
           ...getClaudeToolOutput(c.content),
         } satisfies ITimelineToolResult);
       }
@@ -644,10 +652,7 @@ const mergeToolResults = (entries: ITimelineEntry[]): ITimelineEntry[] => {
       } else {
         const askQuestion = askQuestionMap.get(entry.toolUseId);
         if (askQuestion) {
-          askQuestion.status = status;
-          if (entry.summary) {
-            askQuestion.answer = entry.summary;
-          }
+          Object.assign(askQuestion, applyQuestionResult(askQuestion, entry));
         } else {
           const plan = planMap.get(entry.toolUseId);
           if (plan) {
