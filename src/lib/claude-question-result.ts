@@ -11,7 +11,10 @@ export const readClaudeQuestionResult = (raw: unknown): IClaudeQuestionResult | 
   }));
   const notes = Object.fromEntries(Object.entries(isRecord(raw.annotations) ? raw.annotations : {}).flatMap(([key, value]) =>
     isRecord(value) && typeof value.notes === 'string' ? [[key, value.notes]] : []));
-  return { answers, notes, ...(typeof raw.response === 'string' && { response: raw.response }) };
+  const response = typeof raw.response === 'string' && raw.response.trim() ? raw.response : undefined;
+  if (!Object.values(answers).some((answer) => answer.trim()) &&
+      !Object.values(notes).some((note) => note.trim()) && !response) return;
+  return { answers, notes, ...(response && { response }) };
 };
 
 export const applyQuestionResult = (question: ITimelineAskUserQuestion, result: ITimelineToolResult): ITimelineAskUserQuestion =>

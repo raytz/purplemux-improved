@@ -118,6 +118,27 @@ describe('Claude complete tool results', () => {
     }
   });
 
+  it.each([{}, { Choice: { unknown: true }, Other: null }])('recovers the native question summary for unreadable answers %j', (answers) => {
+    const entries = parseJsonlContent(jsonl([
+      toolCall('AskUserQuestion', { questions: [{ question: 'Choice', options: [] }] }),
+      { ...toolResult('Native answer'), toolUseResult: { answers } },
+    ]));
+    expect(entries[0]).toMatchObject({ status: 'success', answer: 'Native answer' });
+    expect(entries[1]).toMatchObject({ summary: 'Native answer' });
+    expect(entries[0]).not.toHaveProperty('questionResult');
+  });
+
+  it.each([
+    { toolUseResult: { answers: {}, annotations: { Choice: { notes: 'Keep note' } } }, expected: { notes: { Choice: 'Keep note' } } },
+    { toolUseResult: { questions: [], response: 'Discuss first' }, expected: { response: 'Discuss first' } },
+  ])('preserves question metadata without answers', ({ toolUseResult, expected }) => {
+    const entries = parseJsonlContent(jsonl([
+      toolCall('AskUserQuestion', { questions: [{ question: 'Choice', options: [] }] }),
+      { ...toolResult('Native summary'), toolUseResult },
+    ]));
+    expect(entries[0]).toMatchObject({ questionResult: expected });
+  });
+
   it('retains child-agent results', () => {
     const entries = parseJsonlContent(jsonl([
       { ...toolCall(), isSidechain: true },

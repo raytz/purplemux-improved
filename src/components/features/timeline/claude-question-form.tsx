@@ -177,6 +177,8 @@ const ClaudeQuestionForm = ({ entry, tabId, agentSessionId, onOpenTerminal }: IP
           {t('timeline.submitAnswer')}
         </Button>}
       </form>
+      {entry.status === 'success' && entry.questions.length > 1 && !result && entry.answer &&
+        <p className="whitespace-pre-wrap break-words text-sm">{entry.answer}</p>}
       {result?.response && <p className="whitespace-pre-wrap break-words text-sm">{result.response}</p>}
       {entry.status === 'error' && <p className="whitespace-pre-wrap break-words text-sm">{entry.answer || t('timeline.requestCancelled')}</p>}
       {pending && !sent && <div className="flex flex-wrap items-center gap-2">
