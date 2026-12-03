@@ -11,9 +11,10 @@ interface IHistoryPage {
   entries: ITimelineEntry[];
   startByteOffset: number;
   hasMore: boolean;
+  replaceEntries?: boolean;
 }
 
-interface IHistoryProps { path: string; sessionId: string | null; cwd?: string }
+interface IHistoryProps { path: string; sessionId: string | null; cwd?: string; updatedAt?: number; available?: boolean }
 interface IPendingPage { page?: IHistoryPage; resolve: () => void }
 
 const fetchHistory = async (url: string): Promise<IHistoryPage> => {
@@ -22,18 +23,27 @@ const fetchHistory = async (url: string): Promise<IHistoryPage> => {
   return res.json();
 };
 
-const History = ({ path, sessionId, cwd }: IHistoryProps) => {
+const History = ({ path, sessionId, cwd, updatedAt, available = true }: IHistoryProps) => {
   const t = useTranslations('common');
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState(false);
   const pendingRef = useRef<IPendingPage | null>(null);
+  const lastUpdate = useRef(updatedAt);
+  const [readingOlder, setReadingOlder] = useState(false);
   const mountedRef = useRef(true);
   const query = (beforeByte: number) => new URLSearchParams({ jsonlPath: path, beforeByte: String(beforeByte), limit: '64' });
   // Codex history pages include the newer entries so tools and their results stay paired.
   const { data, error, mutate, isValidating } = useSWR<IHistoryPage>(
     `/api/timeline/entries?${query(Number.MAX_SAFE_INTEGER)}`, fetchHistory,
-    { revalidateOnFocus: false, compare: (previous, next) => previous === next },
+    { revalidateOnFocus: false, revalidateOnReconnect: !loadingMore && (updatedAt === undefined || !readingOlder),
+      isPaused: () => !available, shouldRetryOnError: false, compare: (previous, next) => previous === next },
   );
+
+  useEffect(() => {
+    if (!available || readingOlder || loadingMore || lastUpdate.current === updatedAt) return;
+    lastUpdate.current = updatedAt;
+    void mutate();
+  }, [updatedAt, readingOlder, loadingMore, mutate, available]);
 
   useLayoutEffect(() => {
     const pending = pendingRef.current;
@@ -66,8 +76,9 @@ const History = ({ path, sessionId, cwd }: IHistoryProps) => {
           resolve();
           return;
         }
-        pending.page = page;
-        void mutate(page, { revalidate: false });
+        pending.page = page.replaceEntries === false ? { ...page, entries: [...page.entries, ...data.entries] } : page;
+        setReadingOlder(true);
+        void mutate(pending.page, { revalidate: false });
       }).catch(() => {
         if (pendingRef.current !== pending) return;
         pendingRef.current = null;
@@ -77,11 +88,16 @@ const History = ({ path, sessionId, cwd }: IHistoryProps) => {
     }).then(() => { if (mountedRef.current) setLoadingMore(false); });
   };
   return <>
-    <Button variant="ghost" size="sm" className="self-end" disabled={isValidating || loadingMore} onClick={() => { setLoadMoreError(false); void mutate(); }}>{t('refresh')}</Button>
-    {loadMoreError && <p role="alert" className="text-sm text-destructive">{t('error')}</p>}
+    <Button variant="ghost" size="sm" className="self-end" disabled={isValidating || loadingMore} onClick={() => {
+      lastUpdate.current = updatedAt;
+      setReadingOlder(false);
+      setLoadMoreError(false);
+      void mutate();
+    }}>{t('refresh')}</Button>
+    {(loadMoreError || (error && data)) && <p role="alert" className="text-sm text-destructive">{t('error')}</p>}
     <div className="min-h-0 flex-1 overflow-hidden">
       <TimelineView entries={data?.entries ?? []} tasks={[]} sessionId={sessionId} cwd={cwd}
-        cliState="inactive" wsStatus="connected" isLoading={!data && !error} error={error ? t('error') : null}
+        cliState="inactive" wsStatus="connected" isLoading={!data && !error} error={error && !data ? t('error') : null}
         hasMore={!!data?.hasMore && !isValidating}
         onLoadMore={loadMore}
         onRetry={() => void mutate()} />

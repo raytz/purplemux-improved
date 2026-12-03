@@ -10,6 +10,7 @@ import ProcessIcon from '@/components/icons/process-icon';
 import { cn } from '@/lib/utils';
 import type { ITab } from '@/types/terminal';
 import TabStatusIndicator from '@/components/features/workspace/tab-status-indicator';
+import TabSubtaskDrawer from '@/components/features/workspace/tab-subtask-drawer';
 import {
   ContextMenu,
   ContextMenuContent,
@@ -99,7 +100,8 @@ const PaneTabItem = ({
             : 'border-b-transparent text-muted-foreground hover:bg-accent hover:text-foreground',
           isDragging && 'opacity-30',
         )}
-        onClick={() => {
+        onClick={(event) => {
+          if (!event.currentTarget.contains(event.target as Node)) return;
           if (!isEditing && !isActive) onSwitch();
           onFocusPane();
         }}
@@ -158,6 +160,7 @@ const PaneTabItem = ({
               {displayName}
             </span>
             {isActive && modeSwitcher}
+            <TabSubtaskDrawer tab={tab} />
           </>
         )}
 

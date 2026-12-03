@@ -1,9 +1,10 @@
 import { getTabAgentPanelType } from '@/lib/tab-agent-identity';
-import { useRef, useEffect, useMemo } from 'react';
+import { Fragment, useRef, useEffect, useMemo } from 'react';
+import TabSubtaskDrawer from '@/components/features/workspace/tab-subtask-drawer';
 import useTabStore, { selectTabDisplayStatus } from '@/hooks/use-tab-store';
 import { cn } from '@/lib/utils';
 import CompactTabIcon from '@/components/features/workspace/compact-tab-icon';
-import type { IWorkspace, IPaneNode, TPanelType } from '@/types/terminal';
+import type { ITab, IWorkspace, IPaneNode, TPanelType } from '@/types/terminal';
 import useTouchDrag from '@/hooks/use-touch-drag';
 import useNavigationDrag, { reorderNavigationIds } from '@/hooks/use-navigation-drag';
 
@@ -18,6 +19,7 @@ interface IMobileWorkspaceTabBarProps {
 }
 
 interface ITabDot {
+  tab: ITab;
   workspaceId: string;
   paneId: string;
   tabId: string;
@@ -53,7 +55,7 @@ const MobileWorkspaceTabBar = ({
       for (const pane of panes) {
         const sorted = [...pane.tabs].sort((a, b) => a.order - b.order);
         for (const tab of sorted) {
-          wsTabs.push({ workspaceId: ws.id, paneId: pane.id, tabId: tab.id, panelType: getTabAgentPanelType(tab) ?? tab.panelType });
+          wsTabs.push({ tab, workspaceId: ws.id, paneId: pane.id, tabId: tab.id, panelType: getTabAgentPanelType(tab) ?? tab.panelType });
         }
       }
 
@@ -100,8 +102,7 @@ const MobileWorkspaceTabBar = ({
 
 
           return (
-            <button
-              key={item.tabId}
+            <Fragment key={item.tabId}><button
               {...dragProps({ kind: 'tab', id: item.tabId, workspaceId: item.workspaceId, paneId: item.paneId })}
               onContextMenu={(event) => event.preventDefault()}
               ref={isActive ? activeRef : undefined}
@@ -118,6 +119,8 @@ const MobileWorkspaceTabBar = ({
                 <CompactTabIcon panelType={getTabAgentPanelType(statusTabs[item.tabId]) ?? item.panelType} status={status} terminalStatus={termStatus} process={currentProcess} />
               </span>
             </button>
+            {isActive && <TabSubtaskDrawer tab={item.tab} />}
+            </Fragment>
           );
         })}
       </div>

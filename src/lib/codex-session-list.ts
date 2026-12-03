@@ -31,9 +31,13 @@ export interface ICodexSessionEntry {
   child?: { parentId: string | null; label: string };
 }
 
-const g = globalThis as unknown as { __ptCodexListMetaCache?: ISessionMetaCache<ICodexSessionEntry> };
+const g = globalThis as unknown as {
+  __ptCodexListMetaCache?: ISessionMetaCache<ICodexSessionEntry>;
+  __ptCodexRelationCache?: ISessionMetaCache<ICodexSessionEntry>;
+};
 if (!g.__ptCodexListMetaCache) g.__ptCodexListMetaCache = createSessionMetaCache<ICodexSessionEntry>();
 const cache = g.__ptCodexListMetaCache;
+const relationCache = g.__ptCodexRelationCache ??= createSessionMetaCache<ICodexSessionEntry>();
 
 const truncateMessage = (text: string): string =>
   text.length <= MAX_FIRST_MESSAGE_LENGTH ? text : text.slice(0, MAX_FIRST_MESSAGE_LENGTH) + '…';
@@ -64,7 +68,7 @@ const isDisplayableUserMessage = (text: string): boolean => {
   return true;
 };
 
-const extractMeta = async (jsonlPath: string): Promise<ICodexSessionEntry | null> => {
+const extractMeta = async (jsonlPath: string, headerOnly: boolean): Promise<ICodexSessionEntry | null> => {
   const stream = createReadStream(jsonlPath, { encoding: 'utf-8' });
   const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
 
@@ -98,7 +102,7 @@ const extractMeta = async (jsonlPath: string): Promise<ICodexSessionEntry | null
         const payload = parsed.payload;
         if (!payload.id) throw new Error('session-meta-missing-id');
         const child = codexChildInfo(payload);
-        if (child) return {
+        if (child || headerOnly) return {
           sessionId: payload.id, jsonlPath, cwd: payload.cwd ?? null, child,
           startedAt: Date.parse(payload.timestamp ?? parsed.timestamp ?? '') || 0,
           lastActivityAt: 0, model: null, firstUserMessage: null, turnCount: 0, totalTokens: null,
@@ -149,14 +153,15 @@ const extractMeta = async (jsonlPath: string): Promise<ICodexSessionEntry | null
   };
 };
 
-const getCachedEntry = async (jsonlPath: string): Promise<ICodexSessionEntry | null> => {
+const getCachedEntry = async (jsonlPath: string, childrenOnly: boolean): Promise<ICodexSessionEntry | null> => {
   try {
-    const entry = await cache.read(jsonlPath, async (stat) => {
-      const entry = await extractMeta(jsonlPath);
+    const entry = await (childrenOnly ? relationCache : cache).read(jsonlPath, async (stat) => {
+      const entry = await extractMeta(jsonlPath, childrenOnly);
       return entry ? { ...entry, lastActivityAt: stat.mtimeMs } : null;
     });
     if (!entry) return null;
     if (entry.child) return entry;
+    if (childrenOnly) return null;
     const stats = await readCodexSessionStats(jsonlPath).catch(() => null);
     return {
       ...entry,
@@ -181,6 +186,7 @@ interface IListCodexSessionsOptions {
   cwd: string;
   daysBack?: number;
   includeChildren?: boolean;
+  childrenOnly?: boolean;
 }
 
 interface IListCodexSessionsResult {
@@ -193,6 +199,7 @@ export const listCodexSessions = async ({
   cwd,
   daysBack = DEFAULT_DAYS_BACK,
   includeChildren = false,
+  childrenOnly = false,
 }: IListCodexSessionsOptions): Promise<IListCodexSessionsResult> => {
   const sessions: ICodexSessionEntry[] = [];
   const today = new Date();
@@ -224,7 +231,7 @@ export const listCodexSessions = async ({
   for (const { dir, files } of dirEntries) {
     for (const file of files) {
       scannedFiles++;
-      allTasks.push(() => getCachedEntry(path.join(dir, file)));
+      allTasks.push(() => getCachedEntry(path.join(dir, file), childrenOnly));
     }
   }
 
@@ -242,4 +249,5 @@ export const listCodexSessions = async ({
 
 export const clearCodexSessionListCache = (): void => {
   cache.clear();
+  relationCache.clear();
 };

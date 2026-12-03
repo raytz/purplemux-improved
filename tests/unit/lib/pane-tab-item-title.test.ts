@@ -22,7 +22,7 @@ afterEach(async () => {
 });
 
 const render = async (providerId: string, name: string, displayTitle: string, panelType: TPanelType = 'terminal') => {
-  const tab: ITab = { id: 'tab', sessionName: 'tmux', order: 0, panelType, name,
+  const tab: ITab = { id: 'tab', sessionName: 'tmux', cwd: '/project', order: 0, panelType, name,
     agentState: { providerId, sessionId: 'root', jsonlPath: '/root.jsonl', summary: null } };
   await act(async () => root.render(createElement(PaneTabItem, {
     tab, displayTitle, isActive: true, isDragging: false, dropSide: null,
@@ -32,6 +32,30 @@ const render = async (providerId: string, name: string, displayTitle: string, pa
 };
 
 describe('Agent-bound Terminal tab names', () => {
+  it('only fetches the clicked tab’s children in the drawer and returns to its list', async () => {
+    const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => [
+      { id: 'review', label: 'Review the patch', updatedAt: 100, jsonlPath: '/child.jsonl' },
+    ] });
+    vi.stubGlobal('fetch', fetch);
+    await render('claude', 'Parent', 'bash', 'terminal');
+    expect(container.querySelector('[aria-label="taskProgress"]')).toBeNull();
+    await render('claude', 'Parent', 'Claude', 'claude-code');
+    expect(fetch).not.toHaveBeenCalled();
+    const trigger = container.querySelector<HTMLButtonElement>('[aria-label="taskProgress"]')!;
+    await act(async () => trigger.click());
+    expect(fetch).toHaveBeenCalledWith('/api/timeline/children?provider=claude&parentId=root&transcript=%2Froot.jsonl');
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.textContent).toContain('Review the patch');
+    const child = [...dialog.querySelectorAll('button')].find(button => button.textContent?.includes('Review the patch'))!;
+    fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ entries: [], hasMore: false, startByteOffset: 0 }) });
+    await act(async () => child.click());
+    const back = [...dialog.querySelectorAll('button')].find(button => button.textContent === 'common.back')!;
+    expect(back).toBeTruthy();
+    await act(async () => back.click());
+    expect(dialog.querySelector('li')?.textContent).toContain('Review the patch');
+    await act(async () => dialog.querySelector<HTMLButtonElement>('[data-slot="sheet-close"]')!.click());
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+  }, 15_000);
   it.each(['codex', 'claude'])('keeps the custom name and saved rename visible for %s', async (providerId) => {
     for (const displayTitle of ['Codex', 'Claude', 'bash']) {
       await render(providerId, '自定义名称', displayTitle);
