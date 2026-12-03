@@ -168,6 +168,15 @@ describe('Sessions project navigation', () => {
     expectSelected();
     expect(Router.push).toHaveBeenCalledWith('/');
   });
+  it('restricts recovery to existing sessions when a notification has no source directory', async () => {
+    const notification = { ...entry(), workspaceDir: null };
+    vi.mocked(fetch).mockResolvedValueOnce(response(layout([])));
+    expect(await navigateToSession(notification, null, true)).toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    vi.mocked(fetch).mockResolvedValueOnce(response(layout([tab('claude')])));
+    expect(await navigateToSession(notification, null, true)).toBe(true);
+    expectSelected();
+  });
   it.each(['desktop', 'mobile'] as const)('uses the registered %s workspace selection handler', async (surface) => {
     const select = vi.fn((id: string) => {
       useLayoutStore.getState().clearLayout();

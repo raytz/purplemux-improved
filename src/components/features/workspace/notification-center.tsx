@@ -24,7 +24,7 @@ const openSource = async (entry: ITaskNotification) => {
     navigateToTab(entry.workspaceId, entry.tabId);
     return true;
   }
-  return navigateToSession(entry);
+  return navigateToSession(entry, null, !entry.workspaceDir);
 };
 
 const NotificationList = ({ onNavigate }: { onNavigate: () => void }) => {

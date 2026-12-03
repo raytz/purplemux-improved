@@ -1,14 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IPendingUserQuestion, ITabStatusEntry } from '@/types/status';
+import { getSessionCwd } from '@/lib/tmux';
 
 const mocks = vi.hoisted(() => ({ snapshot: vi.fn(), detect: vi.fn(), send: vi.fn() }));
+vi.mock('@/lib/tmux', async (original) => ({
+  ...await original<typeof import('@/lib/tmux')>(), getSessionCwd: vi.fn().mockResolvedValue('/source'),
+}));
 vi.mock('web-push', () => ({ default: { setVapidDetails: vi.fn(), sendNotification: mocks.send } }));
 vi.mock('@/lib/push-subscriptions', () => ({
   getSubscriptions: async () => [{}], isAnyDeviceVisible: () => false,
 }));
 vi.mock('@/lib/vapid-keys', () => ({ getVAPIDKeys: async () => ({ publicKey: 'public', privateKey: 'private' }) }));
 vi.mock('@/lib/workspace-store', () => ({
-  getWorkspaces: async () => ({ workspaces: [{ id: 'ws', directories: [] }] }),
+  getWorkspaces: async () => ({ workspaces: [{ id: 'ws', directories: ['/first', '/source'] }] }),
   synchronizeSessionWorkflow: async () => {},
 }));
 vi.mock('@/lib/layout-store', () => ({
@@ -87,6 +91,8 @@ describe('Web Push history identity', () => {
     mocks.snapshot.mockResolvedValue({ pendingUserQuestions: scenario === 'before-poll' ? newQuestions : [] });
     await internal.sendWebPush('tab', entry, review ? 'review' : 'needs-input');
     const payload = JSON.parse(mocks.send.mock.calls[0][1]);
+    expect(getSessionCwd).toHaveBeenCalledWith('tmux');
+    expect(payload.workspaceDir).toBe('/source');
     const question = scenario === 'cached' || scenario === 'before-poll';
     expect(JSON.parse(payload.notificationId)).toEqual([
       'ws', 'tab', 'claude', 'old-session', question ? 'question' : entry.cliState, question ? 'new-question' : '123:5',

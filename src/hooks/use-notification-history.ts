@@ -3,6 +3,9 @@ import { nanoid } from 'nanoid';
 import * as history from '@public/notification-history.js';
 import type { ITabState } from '@/hooks/use-tab-store';
 import useWorkspaceStore from '@/hooks/use-workspace-store';
+import useTabMetadataStore from '@/hooks/use-tab-metadata-store';
+import useWorkspaceLayoutStore from '@/hooks/use-workspace-layout-store';
+import { collectAllTabs } from '@/lib/layout-tree';
 import { getTabAgentProviderId } from '@/lib/tab-agent-identity';
 import { notificationOccurrence, taskNotificationId, type ITaskNotification } from '@/lib/task-notification';
 
@@ -11,6 +14,9 @@ const inMemory = new Map<string, ITaskNotification>();
 
 export const snapshotNotification = (tabId: string, tab: ITabState, title: string, body: string, questionId?: string): ITaskNotification => {
   const workspace = useWorkspaceStore.getState().workspaces.find((item) => item.id === tab.workspaceId);
+  const layout = useWorkspaceLayoutStore.getState().layouts[tab.workspaceId];
+  const sourceDirectory = useTabMetadataStore.getState().metadata[tabId]?.cwd
+    ?? (layout && collectAllTabs(layout.root).find((item) => item.id === tabId)?.cwd);
   const providerId = getTabAgentProviderId(tab) === 'codex' ? 'codex' : 'claude';
   const sessionId = tab.agentSessionId ?? null;
   let occurrence = questionId ?? notificationOccurrence(tab.cliState, tab.lastEvent, tab.readyForReviewAt);
@@ -22,7 +28,7 @@ export const snapshotNotification = (tabId: string, tab: ITabState, title: strin
     id: taskNotificationId(tab.workspaceId, tabId, providerId, sessionId, tab.cliState, occurrence, questionId),
     sentAt: Date.now(), title, body, tabId, providerId, agentSessionId: sessionId,
     workspaceId: tab.workspaceId, workspaceName: workspace?.name || tab.workspaceId,
-    workspaceDir: workspace?.directories[0] ?? null,
+    workspaceDir: sourceDirectory || null,
   };
 };
 

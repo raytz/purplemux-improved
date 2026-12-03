@@ -11,3 +11,9 @@
 - 重新运行上列八组测试及 `question-status-poll`、`notification-worker`，共 77 个用例通过。新增覆盖已缓存问题、轮询前的问题、普通权限和完成推送的实际载荷、空身份拒绝导航、本地化记录优先及存储读取失败提示。
 - 本次独立 Firefox 配置故意让 `/notification-history.js` 返回 404，实际观察到 Service Worker 进入激活阶段。自动化测试另行执行该故障下的推送与点击处理器，验证显示通知并打开窗口。
 - 完整 TypeScript 检查、本次改动文件的 ESLint 和生产构建 `pnpm build` 通过。
+
+## PR #107
+
+重新运行通知中心、两种问题提醒、状态轮询、Service Worker 和会话导航六个测试文件，57 个用例通过。多目录工作区的后台 Tab 快照、实时目录变更、Web Push 目录和恢复请求均有断言。来源目录未知时，测试验证已有匹配会话可打开，缺少匹配会话时仅查询布局。`pnpm exec tsc --noEmit` 和改动文件 ESLint 通过。本次未执行浏览器或实机测试。
+
+生产构建 `pnpm build` 通过。

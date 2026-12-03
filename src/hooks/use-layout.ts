@@ -844,8 +844,8 @@ export const navigateToTabOrCreate = async (
       onNavigate(targetWsId, tabId);
       return true;
     }
-    if (options.requireExistingTab) return false;
   }
+  if (options.requireExistingTab) return false;
 
   const paneId = options.paneId && findPane(layout.root, options.paneId)
     ? options.paneId : layout.activePaneId ?? getFirstPaneId(layout.root);

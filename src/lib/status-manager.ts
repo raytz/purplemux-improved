@@ -1332,7 +1332,7 @@ class StatusManager {
       // break notifications if renamed.
       claudeSessionId: entry.agentSessionId ?? null,
       workspaceName: ws?.name ?? '',
-      workspaceDir: ws?.directories[0] ?? null,
+      workspaceDir: await getSessionCwd(entry.tmuxSession),
     });
 
     if (isAnyDeviceVisible()) return;
