@@ -1,0 +1,342 @@
+# 实施与验证
+
+## 实施
+
+### 问题 1（P1）：运行期 basePath 来自实际运行的构建产物
+
+- `scripts/read-base-path.cjs`：新增 `readBakedBasePath()` 与 `resolveBasePath()`。
+  `readBakedBasePath()` 依次尝试 `<dir>/.next/standalone/.next/required-server-files.json`
+  与 `<dir>/.next/required-server-files.json`，读不到返回 `undefined`（表示「没有构建产物信息」，
+  不再与「根路径」混淆）。`resolveBasePath()` 以构建产物优先、配置文件兜底，
+  并支持 `useBuildArtifact` 与 `artifactDir` 两个选项。
+- `server.ts`：basePath 改为从 `resolveBasePath()` 取得，应用目录不再用 `process.cwd()`，
+  而是取 `__PMUX_APP_DIR`（配置文件所在目录）与 `__PMUX_APP_DIR_UNPACKED`
+  （Electron 下 standalone 产物所在目录）。生产读构建产物，开发期不读产物
+  （`useBuildArtifact: !dev`），避免引用上一次构建的过期值。找不到产物时明确告警，
+  不再静默回退。
+
+### 问题 2（P1）：自定义服务端与 Next 侧共享同一前缀
+
+- `server.ts`：把解析出的 basePath 写回 `process.env.NEXT_PUBLIC_BASE_PATH`，
+  独立 tsup 打包的服务端模块据此与 Next 侧保持一致。
+- `src/lib/base-path.ts`：原先导出模块加载时求值的常量 `BASE_PATH`，
+  改为 `getBasePath()` 在调用时读取环境变量并归一化（去空白、补前导 `/`、去尾部 `/`）。
+  `withBase()` 行为不变，另加 `withoutBase()` 用于把带前缀地址还原成应用内部路径。
+
+### 问题 3（P2）：带前缀的图片参与消息标记剥离
+
+- 新增 `src/lib/upload-image-url.ts`：`buildUploadImageUrl()` 生成带前缀的上传图片地址，
+  `isUploadImageUrl()` 先剥前缀再判断是否指向上传接口。
+- `src/lib/input-message-match.ts`、`src/lib/uploads-store.ts` 改用上述共享函数，
+  `imageCount` 统计不再漏掉带前缀的地址。
+
+### 问题 4（P2）：附件草稿恢复兼容带前缀缩略图
+
+- `src/lib/attachment-draft.ts`：缩略图过滤改用 `isUploadImageUrl()`，
+  同时兼容当前 basePath 与此前保存的根路径草稿。
+
+### 问题 5（P2）：预览 CSP 使用相同构建前缀
+
+- `src/lib/session-files.ts`：`getSessionFileCsp()` 用 `withBase('/api/session-files/')`
+  生成允许的来源，与预览地址使用同一前缀。
+
+### 顺带修正
+
+- `scripts/post-build.js`：CSS 字体路径补前缀时遍历 `<root>/.next/static`，
+  与后续复制到 standalone 的源目录保持一致（原用 `process.cwd()`，从其他目录执行时改不到）。
+- `src/pages/reset.tsx`、`src/pages/tools-required.tsx`：补上遗漏的根路径跳转前缀。
+  `tools-required` 的 `from` 来自服务端 `resolvedUrl`（Next 在路由前已剥离 basePath），
+  因此仍需 `withBase()` 补前缀；同时限制 `from` 只接受站内绝对路径，避免被用作站外跳转。
+- `public/sw.js`：通知点击后的兜底开窗由 `openWindow('/')` 改为按注册作用域解析，
+  与同文件里通知图标的处理保持一致。
+- `src/pages/api/manifest.ts`：改用共享的 `withBase()`，不再自行拼接前缀。
+
+## 自行代码审核发现并修复的问题
+
+以下是本次改动后在 PR #100 基础上继续审查发现的问题，均已修复并补充回归测试。
+
+### `withBase()` 误处理协议相对地址
+
+原实现只判断 `path.startsWith('/')`，协议相对地址 `//cdn.example.com/x`
+会被加上 basePath 前缀变成 `/purplemux//cdn.example.com/x`。
+现在额外排除 `startsWith('//')`，绝对地址（`https://…`）本来就不以 `/` 开头，
+不受影响。
+
+### 运行时 shim 改写跨域地址
+
+`installBasePathShim()` 对 `URL` / `Request` 对象无条件改写 pathname，
+跨域请求的 pathname 被加上前缀后会打到不存在的地址。
+现在 URL 分支统一走 `withBaseSameOrigin()`，只对同源地址加前缀；
+`Request` 分支同样先比较 origin。
+
+实现过程中还修正了一个自查发现的缺陷：`Request` 分支最初写成
+`patched.href !== u.href`，而 `patched` 与 `u` 是同一个对象，条件恒为 false，
+同源 `Request` 永远不会被加上前缀。现改为先保存 `original` 再比较。
+
+### 锁文件健康检查与 `pmuxi` CLI 未适配子路径
+
+- `src/lib/lock.ts`：`checkHealth()` 原来只请求 `/api/health`，子路径部署下 404，
+  已运行实例会被误判而错误抢占锁。现在依次尝试无前缀与带前缀路径。
+- `src/lib/hook-settings.ts`：启动时把运行期 basePath 写入 `~/.purplemux/base-path`，
+  退出时一并清理（与 `port` 文件同生命周期）。
+- `bin/cli.js`：`pmuxi` 原来直接拼接 `/api/...`，子路径部署下全部 404。
+  现在从 `~/.purplemux/base-path` 读取前缀并统一经 `apiPath()` 拼接，
+  覆盖 `api()`、`apiRaw()`、`api-guide` 与 `upload()` 四处调用点。
+
+### Electron 桌面端未适配子路径
+
+`electron/main.ts` 的 3 处 `loadURL('http://localhost:port')` 与健康检查请求
+`/api/health` 都假设站点在根路径，子路径部署下窗口会 404。
+现在从打包进 asar.unpacked 的 standalone 产物读取 basePath 并拼到地址上。
+`electron/server-launcher.ts` 的健康检查同样改为依次尝试无前缀与带前缀路径。
+
+## 子路径部署的实测验证
+
+用真实的 `/purplemux` 构建产物（`.next/standalone/`）与本次构建的 `dist/server.js`，
+在**与安装目录不同的 cwd**（`/tmp/pmux-elsewhere`）启动生产服务器，
+`__PMUX_APP_DIR` 指向模拟安装目录，配置文件刻意缺失：
+
+| 验证项 | 结果 |
+| --- | --- |
+| 启动告警 | 输出「构建产物为 /purplemux，配置文件为 (根路径)」，取构建值 |
+| `GET /purplemux/api/health` | 200 |
+| `GET /api/health`（无前缀） | 404 |
+| `GET /purplemux/api/cli/workspaces`（带 token） | 200 |
+| `GET /api/cli/workspaces`（无前缀） | 404 |
+| `GET /purplemux/api/manifest` | `id`/`start_url`/`scope` 均为 `/purplemux/` |
+| `GET /purplemux/`（未登录） | 307 → `http://…/purplemux/login` |
+| `GET /purplemux/stats`、`/reports`、`/reset`、`/webview`（未登录） | 均 307 → 带前缀的 `/purplemux/login` |
+| `GET /purplemux/api/uploads/*`、`/api/session-files/*`、`/api/config`（未登录） | 均 401（鉴权未被绕过） |
+| WebSocket 升级 `/purplemux/api/install`（免鉴权路径） | 101 Switching Protocols |
+| WebSocket 升级 `/api/install`（无前缀） | 连接失败 |
+| `~/.purplemux/base-path` 内容 | `/purplemux` |
+| `pmuxi workspace list` | 正常返回工作区 JSON |
+| 锁健康检查（子路径实例） | 识别为「已运行」 |
+
+其中 WebSocket 一项是 P1 修复的决定性证据：`/purplemux/api/install` 能升级成功，
+而无前缀的 `/api/install` 失败，说明 `stripBase` 确实把带前缀路径路由到了处理器。
+
+### 测试
+
+- `tests/unit/lib/base-path.test.ts`：前缀加与去、重复前缀、相对路径、归一化。
+- `tests/unit/lib/upload-image-url.test.ts`：带/不带前缀的地址生成与识别。
+- `tests/unit/lib/input-message-match.test.ts`：带前缀图片的 `[Image #N]` 剥离、纯图片回执、
+  根路径行为不变。
+- `tests/unit/lib/attachment-draft.test.ts`：带前缀草稿恢复、旧根路径草稿恢复、
+  非上传图片仍被拒绝。
+- `tests/unit/lib/session-files.test.ts`：根路径与带前缀两种 CSP。
+- `tests/cli/read-base-path.test.cjs`：standalone 产物读取、产物优先、产物缺失、
+  开发期忽略产物。
+
+## 本次验证
+
+| 验证 | 结果 |
+| --- | --- |
+| 相关 vitest 文件（base-path、base-path-shim、upload-image-url、input-message-match、attachment-draft、session-files、codex-input-receipt、timeline-display-hook、uploads-store、api/session-files、server-agent-startup、hook-settings） | 11 个文件 109 项通过 |
+| `node --test tests/cli/*.test.cjs` | 171 项通过（新增 7 项 read-base-path + 4 项 base-path 前缀用例） |
+| `node_modules/.bin/tsc --noEmit` | 通过（无输出） |
+| 改动文件 `node_modules/.bin/eslint` | 0 error（`scripts/*.js` 命中 ESLint 忽略规则，仅提示 warning） |
+| 完整 `vitest run` | 242 个文件通过、6 个文件失败（21 项） |
+| 单独运行这 6 个文件 | 4 个通过，2 个失败（`terminal-keys-ui`、`terminal-write-queue`） |
+| 单独运行这 2 个文件（PR #100 原始提交的独立 worktree） | 同样失败，原因均为 5000 ms 测试超时 |
+
+### 失败项说明
+
+完整套件中剩余的失败文件是 jsdom 交互与 xterm 压测用例，在本机并行全量运行时
+触发 5 秒超时。已在 PR #100 原始提交的独立 worktree（`/tmp/pmux-pristine`）上
+单独运行 `terminal-keys-ui` 与 `terminal-write-queue`，结果同样失败（超时），
+确认与本次改动无关，属于本机环境性能导致的既有不稳定项。
+全量运行时的失败文件集合会随机器负载浮动（本次 6 个，之前的运行是 3 个），
+这也是判定其为环境问题的依据。
+
+### 受控复现
+
+- 「从其他 cwd 启动的安装包」：构造只含 `.next/standalone/.next/required-server-files.json`
+  的安装目录（`basePath=/purplemux`），`resolveBasePath()` 返回 `/purplemux`。
+- 「构建时 `/purplemux`、启动配置为根路径」：移除配置文件后仍返回 `/purplemux`（取构建产物），
+  `configured` 为空字符串。
+- 端到端链路：服务端解析出 `/purplemux` 并写入 `process.env.NEXT_PUBLIC_BASE_PATH` 后，
+  `uploadPathToImageUrl()` 生成 `/purplemux/api/uploads/ws/tab/image.png`，
+  `isUploadImageUrl()` 对该地址返回 true。
+- 构建产物核对：既有 `/purplemux` 构建的 Next bundle 中
+  `process.env.NEXT_PUBLIC_BASE_PATH` 确实被内联为字面量 `"/purplemux"`；
+  `.next/standalone/.next/required-server-files.json` 的 `config.basePath` 同为 `/purplemux`。
+
+## 未完成与限制
+
+- 未在浏览器中验证预览 CSP 的实际拦截行为与草稿恢复的端到端表现
+  （这两项缺少可自动化的稳定断言，仅做代码层修复与单元测试）。
+- 开发期不读构建产物的取舍：开发时若 `purplemux.config.json` 与上次构建的
+  `basePath` 不一致，需要改配置文件或重新构建，前端与自定义服务端会同步变化。
+
+---
+
+# 浏览器端到端验证（第二轮）
+
+上一轮的「未完成与限制」里提到没有真实构建、没有浏览器实测。
+本轮补齐了这两项，并在实测中发现并修复了两个新问题。
+
+## 真实构建与部署
+
+- 执行完整 `pnpm build`（`next build` + `scripts/post-build.js` + `tsup`），
+  `purplemux.config.json` 写 `{"basePath": "/purplemux"}`。
+  构建产物 `required-server-files.json` 的 `config.basePath` 为 `/purplemux`，
+  Next bundle 里 `NEXT_PUBLIC_BASE_PATH` 已内联为字面量 `"/purplemux"`。
+- 按 npm 包布局部署：`server.js`（tsup 产物）+ `.next/standalone/`（Next 应用），
+  从**另一个 cwd**（`/tmp/pmux-run`）启动，用 `__PMUX_APP_DIR` 指向安装目录，
+  `HOME` 指向隔离目录，避免干扰用户正在运行的 0.5.16 实例。
+- 另做一份**根路径部署**产物（移除配置文件重新构建）做对照，确认默认部署无回归。
+
+构建期注意：worktree 里的 `node_modules` 是指向主仓库的符号链接，
+Turbopack 报 `Symlink [project]/node_modules is invalid, it points out of the
+filesystem root` 而构建失败。改为 `cp -al` 硬链接复制后构建正常。
+
+## 新发现并修复的问题
+
+### 问题 9（P1）：WebSocket 地址没有加前缀
+
+浏览器实测显示状态 WebSocket 连的是 `ws://127.0.0.1:8790/api/status`（无前缀），
+握手返回 401，页面功能不可用。
+
+根因：shim 用 `url.origin !== location.origin` 判断同源，
+但 WebSocket URL 的 origin 协议是 `ws:`，页面是 `http:`，永远不相等，
+于是被当作跨域地址跳过加前缀。`fetch` 不受影响（协议相同），
+所以只有 WebSocket 这条链路断掉——单元测试此前只覆盖了 `fetch`，没有覆盖 WS。
+
+修复：新增 `httpOrigin()` 把 `ws:`/`wss:` 归一化为 `http:`/`https:` 后再比较；
+`wss:` 仍归一化为 `https:`，保持与页面协议的对应关系。
+回归测试新增两条：同源 WS 加前缀、跨域 WS 不改写。
+
+### 关于问题 9 的因果描述更正（第三轮实测）
+
+第一轮把失败归因为「握手 401」。第三轮用真实反向代理复测后，
+这个描述不准确，需要更正——**失败与否取决于部署形态**：
+
+| 部署形态 | `/api/status`（无前缀） | `/purplemux/api/status`（带前缀） |
+| --- | --- | --- |
+| 直连后端 | **101 成功** | 101 成功 |
+| 反代只放行 `/purplemux/*` | **404 失败** | 101 成功 |
+
+直连形态下未加前缀的 WS 之所以能连通，是因为服务端 `stripBase()`
+对不带前缀的路径原样返回，`WS_PATHS` 仍能命中，且会话 Cookie 是 `Path=/`，
+两个路径都在 Cookie 作用域内。
+
+所以第一轮 Playwright 验证（全绿）测的是**直连形态**，
+恰好掩盖了这个缺陷；而该形态下恰恰「本来就能连」，
+把「未加前缀也能连」误读成「加前缀后也能连」，掩盖了真实反代形态下的 404。
+第一轮的因果描述（401）只在反代形态下成立。
+
+结论不变：WebSocket 地址必须带前缀，修复本身正确且必要。
+但验证口径需要修正，见下方「第三轮验证」。
+
+### 问题 10（P2）：终端字体 404
+
+浏览器实测出现 `404 GET /purplemux/fonts/MesloLGLDZNerdFont-Regular.woff2`，
+以及随之而来的 `PAGEERROR: A network error occurred.`。
+
+根因：`src/hooks/use-terminal.ts` 用 `new FontFace(... "url('/fonts/...')")`
+动态加载字体。这条路径不经过 `scripts/post-build.js` 的 CSS 补丁
+（补丁只处理 `.css` 文件里的 `url(/fonts/`），也不经过 `withBase()`，
+于是请求未加前缀的路径得到 404，`FontFace.load()` 的 Promise reject。
+
+修复：改用 `withBase('/fonts/...')` 构造字体地址。
+（`_document.tsx` 的 preload 此前已用 `withBase()`，CSS 由 post-build 补前缀，均无需改动。）
+
+## Playwright 验证结果
+
+子路径部署（`http://127.0.0.1:8790/purplemux`），**17/17 通过**：
+
+| 检查 | 结果 |
+| --- | --- |
+| 未加前缀 `/` → 404 | 通过 |
+| 未加前缀 `/api/health` → 404 | 通过 |
+| 加前缀 `/` → 重定向 `/purplemux/login` | 通过 |
+| 登录后离开 `/login` | 通过 |
+| 状态 WS 带前缀（`/purplemux/api/status`） | 通过 |
+| 登录后无 WebSocket 错误 | 通过 |
+| 登录后无 4xx/5xx 响应 | 通过 |
+| 同源资源（link/script/img）全部带前缀 | 通过 |
+| 跨域资源（Google Fonts）未被改写 | 通过 |
+| 三个字体资源均 200 | 通过 |
+| `FontFace` 实际加载成功 | 通过 |
+| 站内 `a[href^="/"]` 全部带前缀 | 通过 |
+| 页面 `/`、`/stats`、`/reports`、`/reset`、`/webview`、`/file-preview` 均 200 且渲染 | 通过 |
+| 登录后 `/api/config` → 200 | 通过 |
+| 未登录 `/api/config`、`/api/session-files/*`、`/api/uploads/*`、`/api/workspace` → 401 | 通过 |
+| 未加前缀 `/api/config` → 404（鉴权不可绕过） | 通过 |
+| 带 cookie 的状态 WS 实际连通 | 通过 |
+| `fetch('/api/config')` 经 shim 自动补前缀 | 通过 |
+| `/sw.js` 带前缀可访问（200） | 通过 |
+
+根路径部署对照（`http://127.0.0.1:8791`），**11/11 通过**：
+登录与页面渲染正常、WS 地址不带前缀、无 4xx/5xx、字体 200、四个页面均 200。
+
+说明：根路径部署下访问 `/purplemux/` 会落到 `/login`，
+这是鉴权中间件对任何未知路径的统一行为（`/nonexistent-xyz/` 同样如此），
+不是子路径残留。
+
+## 本轮验证命令与结果
+
+| 验证 | 结果 |
+| --- | --- |
+| `pnpm build`（子路径，完整构建） | 通过 |
+| `pnpm build`（根路径，完整构建） | 通过 |
+| `npx tsc --noEmit` | 通过（无输出） |
+| 改动文件 `npx eslint` | 0 error |
+| 相关 vitest（base-path-shim、base-path、upload-image-url、session-files、input-message-match） | 5 个文件 47 项通过 |
+| `node --test tests/cli/*.test.cjs` | 171 项通过 |
+| 完整 `vitest run` | 246 个文件通过、2 个文件失败（6 项） |
+| 失败文件单独运行（带本次改动） | `terminal-keys-ui` 通过、`terminal-write-queue` 失败（5000 ms 超时） |
+| 失败文件单独运行（`git stash` 掉本次改动，基线 `b1222140`） | 同样 2 个文件失败（超时） |
+
+失败项说明：与上一轮结论一致，`terminal-keys-ui` 与 `terminal-write-queue`
+是 jsdom 交互与 xterm 压测用例，在本机触发 5 秒超时。
+把本次改动 stash 掉、在基线提交上单独运行这两个文件，结果同样失败，
+确认与本次改动无关。这两个文件也不 import 本次改动的模块。
+
+---
+
+# 第三轮验证：反向代理形态（补齐第一轮的验证盲区）
+
+第二轮的 Playwright 验证全部直连后端，掩盖了「WebSocket 是否真的必须带前缀」
+这个问题。本轮补上反向代理形态。
+
+## 验证装置
+
+用一个最小 Node 反代模拟 basePath 部署的典型形态：
+
+- 只放行 `/purplemux/*`，其余路径直接 404；
+- HTTP 请求转发到后端（8792），`Upgrade` 请求做 TCP 层透传。
+
+后端是完整的子路径部署实例（`basePath=/purplemux` 的真实构建产物），
+登录后拿到 `session-token` Cookie。
+
+## 结果
+
+服务端侧（带 Cookie 的裸 WebSocket 客户端）：
+
+| 请求路径 | 直连后端 8792 | 经反代 8793 |
+| --- | --- | --- |
+| `/api/status` | 101 成功 | **404 失败** |
+| `/purplemux/api/status` | 101 成功 | 101 成功 |
+| `/api/sync` | 101 成功 | **404 失败** |
+| `/purplemux/api/sync` | 101 成功 | 101 成功 |
+
+浏览器侧（Playwright，经反代访问 `http://127.0.0.1:8793/purplemux`），**4/4 通过**：
+
+| 检查 | 结果 |
+| --- | --- |
+| 经反代登录成功 | 通过（`url=http://127.0.0.1:8793/purplemux/`） |
+| WebSocket 地址带前缀 | 通过 |
+| 无 WebSocket 连接错误 | 通过 |
+| 无 4xx/5xx 响应 | 通过 |
+
+## 结论
+
+- WebSocket **必须**带 basePath 前缀：真实反代形态下未加前缀的路径被反代拒绝。
+- 直连形态下未加前缀也能连通，是服务端路径容错带来的偶然结果，
+ 不能用来判断「加不加前缀都行」。
+- 第二轮那句「状态 WS 握手返回 401」只在反代形态下成立；
+ 直连形态下是 404（反代拒绝）或 101（服务端容错），不是 401。
+- 修复（`httpOrigin()` 归一化）本身正确且必要：没有它，
+  经反代部署时所有 WebSocket 不可用。
