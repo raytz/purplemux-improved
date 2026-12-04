@@ -340,3 +340,60 @@ filesystem root` 而构建失败。改为 `cp -al` 硬链接复制后构建正�
  直连形态下是 404（反代拒绝）或 101（服务端容错），不是 401。
 - 修复（`httpOrigin()` 归一化）本身正确且必要：没有它，
   经反代部署时所有 WebSocket 不可用。
+
+---
+
+# 第四轮：CI 暴露的 service worker 回归
+
+## 发现方式
+
+推送后 GitHub Actions 的 `check` 作业失败：
+`tests/unit/lib/notification-worker.test.ts` 报 `ReferenceError: URL is not defined`。
+
+## 定位
+
+先用独立 worktree 检出 `origin/main`（`14679fb5`）跑同一用例，结果**通过**——
+说明不是上游既有问题，而是本分支引入的回归。
+
+再单独检出 PR #100 的提交（`6bad55d6`）跑同一用例，同样失败，
+说明这个失败**在 PR #100 上就已存在**，本分支只是把它保留了下来。
+
+失败点在 `push` 事件处理函数：PR #100 把图标改成
+`new URL('android-chrome-192x192.png', self.registration.scope).href`，
+而该用例把 `public/sw.js` 放进 `node:vm` 沙箱执行，
+只注入了 `Response`，沙箱里 `typeof URL === 'undefined'`。
+
+`URL` 是宿主（浏览器 / Node）提供的全局对象，不是 ECMAScript 内建，
+所以这不是测试环境造错，而是真实约束：
+service worker 代码不应依赖在某些宿主上下文里可能不存在的全局对象。
+
+> PR #100 的 CI 之所以是绿的：上游 `main` 当时的用例只走到
+> `notificationclick` 分支，`push` 处理函数里的 `new URL` 没被执行到；
+> `main` 上新增了这个用例后才暴露出来。
+
+## 修复
+
+`public/sw.js` 改用注册作用域做字符串拼接，不再依赖 `URL`：
+
+```js
+const scopePath = (relativePath) => {
+  const scope = (self.registration && self.registration.scope) || '/';
+  const base = scope.endsWith('/') ? scope : `${scope}/`;
+  return `${base}${relativePath}`;
+};
+```
+
+根部署下 `scope` 为 `/`，结果与改动前完全一致（`'/xxx.png'`、`'/'`）；
+子路径下 `scope` 为 `/purplemux/`，结果自动带前缀。
+
+## 验证
+
+- `tests/unit/lib/notification-worker.test.ts`：原有用例恢复通过；
+  新增用例覆盖子路径作用域（图标、badge、兜底窗口都指向 `/purplemux/`）。
+- 真实浏览器（子路径部署，Playwright）**10/10 通过**：
+  - SW 已注册，scope 为 `http://127.0.0.1:8794/purplemux/`；
+  - icon / badge / openWindow 地址均带前缀；
+  - icon、badge 资源实际可访问（200）；
+  - 未加前缀的 icon 用裸请求（绕过运行时 shim 的 `XMLHttpRequest`）确认 404；
+  - `sw.js` 代码中不含 `new URL`（注释除外）。
+- 完整 `pnpm test`：**260 个文件、2614 项全部通过**（修复前 1 个文件失败）。

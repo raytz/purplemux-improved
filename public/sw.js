@@ -9,14 +9,23 @@ self.addEventListener('activate', (e) => {
   e.waitUntil(self.clients.claim());
 });
 
+// 子路径部署时资源要带 basePath 前缀。用注册作用域做相对拼接，
+// 根部署下 scope 为 '/'，结果与原来的 '/xxx.png'、'/' 完全一致。
+// 这里不用 new URL：service worker 沙箱里 URL 是宿主全局，
+// 在只注入了 Response 的 vm 沙箱（见 notification-worker 测试）里并不存在。
+const scopePath = (relativePath) => {
+  const scope = (self.registration && self.registration.scope) || '/';
+  const base = scope.endsWith('/') ? scope : `${scope}/`;
+  return `${base}${relativePath}`;
+};
+
 self.addEventListener('push', (event) => {
   const data = event.data?.json() ?? {};
   const title = data.title || 'Task Complete';
   const options = {
     body: data.body || '',
-    // 子路径部署时用注册作用域解析，根部署下结果与原来的 '/xxx.png' 相同
-    icon: new URL('android-chrome-192x192.png', self.registration.scope).href,
-    badge: new URL('favicon-32x32.png', self.registration.scope).href,
+    icon: scopePath('android-chrome-192x192.png'),
+    badge: scopePath('favicon-32x32.png'),
     tag: data.claudeSessionId ? `session:${data.providerId || 'claude'}:${data.claudeSessionId}` : undefined,
     renotify: !!data.claudeSessionId,
     data: {
@@ -68,8 +77,7 @@ self.addEventListener('notificationclick', (event) => {
           return client.focus();
         }
       }
-      // 子路径部署时用注册作用域解析，根部署下结果与原来的 '/' 相同
-      return self.clients.openWindow(new URL('.', self.registration.scope).href);
+      return self.clients.openWindow(scopePath(''));
     })
   );
 });

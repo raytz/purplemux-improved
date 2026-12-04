@@ -102,6 +102,22 @@ WebSocket 地址必须带前缀。
 `FontFace.load()` 的 Promise 因此 reject，终端字体加载失败并抛出
 「A network error occurred」。
 
+### 问题 11（P1）：service worker 用 `new URL` 解析作用域，在受限沙箱里不可用
+
+PR #100 把 `public/sw.js` 的通知图标从 `'/android-chrome-192x192.png'`
+改为用 `new URL(..., self.registration.scope)` 解析，以便在子路径下带上前缀；
+本次修复又把 `openWindow('/')` 改成同样的相对解析方式。
+
+`URL` 是宿主（浏览器 / Node）提供的全局对象，不是 ECMAScript 内建。
+`tests/unit/lib/notification-worker.test.ts` 把 `public/sw.js`
+放进 `node:vm` 沙箱执行，只显式注入了 `Response`，
+沙箱里 `typeof URL === 'undefined'`。
+因此 `push` 事件处理函数一执行就抛 `ReferenceError: URL is not defined`，
+该用例失败。
+
+这不是测试环境问题，而是真实约束：service worker 代码不应依赖
+在某些宿主上下文里可能不存在的全局对象。
+
 ## 验收标准
 
 1. 生产运行时从实际运行的构建产物读取 basePath：覆盖「从其他 cwd 启动的安装包」
@@ -120,12 +136,15 @@ WebSocket 地址必须带前缀。
 9. WebSocket 地址按协议归一化后判断同源：`ws:`/`wss:` 与 `http:`/`https:`
    视为同源并加前缀；真正的跨域地址仍不改写。
 10. 终端字体在子路径部署下加载成功，不产生 404 与 Promise reject。
-11. 子路径部署在**反向代理形态**下通过端到端验证：反代只放行 `/<basePath>/*`，
+11. `public/sw.js` 不依赖 `URL` 全局：通知图标与兜底窗口的地址用注册作用域
+    做字符串拼接得到；根部署下结果与改动前完全一致（`'/xxx.png'` 与 `'/'`），
+    子路径下带前缀。
+12. 子路径部署在**反向代理形态**下通过端到端验证：反代只放行 `/<basePath>/*`，
     带前缀的 WebSocket 与页面请求均连通，未加前缀的路径由反代拒绝。
     直连后端形态同时验证，确认未加前缀的 WebSocket 在该形态下仍可连通
     （服务端路径容错），避免把直连的偶然成功当作缺陷已修复。
-12. 子路径部署与根路径部署都通过浏览器端到端验证：无前缀请求 404、
+13. 子路径部署与根路径部署都通过浏览器端到端验证：无前缀请求 404、
     有前缀请求正常、鉴权不被绕过、WebSocket 连通、资源与页面链接均带前缀。
-13. 运行相关测试、完整 TypeScript 检查与改动文件 ESLint，并记录实际结果与限制。
+14. 运行相关测试、完整 TypeScript 检查与改动文件 ESLint，并记录实际结果与限制。
 
 见 [任务](./task.md) 和 [实施与验证](./result.md)。
