@@ -537,3 +537,30 @@ Next 服务器；修复后两种路径均被 401 拦截。
 
 - Electron 桌面端（`main.ts` / `server-launcher.ts` / `app-update-preferences.ts`）
   本轮仍未做实机验证，仅做源码修复与类型检查。
+
+### 第六轮 CI 等价命令复跑
+
+| 命令 | 结果 |
+| --- | --- |
+| `npx eslint`（全量，等价 `pnpm lint`） | 通过，0 error |
+| `npx tsc --noEmit` | 通过（无输出） |
+| `npx vitest run`（全量） | 257 文件通过 / 2592 项通过；2 文件（11 项）失败 |
+| `npx vitest run terminal-keys-ui terminal-write-queue` | 单独运行 **全部通过** |
+| `node --test tests/cli/*.test.cjs` | 174 项全部通过 |
+
+失败的两个文件是 jsdom 交互与 xterm 压测用例，只在并行全量运行时触发 5 秒超时：
+
+- 二者均不 import 本轮改动的任何模块（`terminal-write-queue` 只依赖
+  `@/lib/terminal-write-queue` 与 `@xterm/xterm`）；
+- 在 `origin/main` 基线 worktree（`/home/wujw/workspace/github/purplemux-improved`，
+  `14679fb5`）上单独运行 `terminal-write-queue` 同样通过；
+- 单独运行本分支的这两个文件也全部通过。
+
+因此判定为本机负载导致的既有不稳定项，与本轮改动无关。
+
+### 一处构建配置调整
+
+本地子路径部署验证用的临时目录 `.pmux-run/` 会被 `pnpm lint` 扫到
+（其内含复制来的 `node_modules` 与 Next 产物，产生 2.6 万个 error）。
+已在 `eslint.config.mjs` 的 `globalIgnores` 中加入 `.pmux-run/**`，
+并在 `.gitignore` 中忽略该目录——它是本地验证产物，不属于交付内容。
