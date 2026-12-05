@@ -1,6 +1,6 @@
 import { InputDeliveryError, InputQueue } from '@/lib/input-queue';
 import { getStatusManager } from '@/lib/status-manager';
-import { capturePaneContent, checkTerminalProcess, getPaneCursorPosition, hasSession, pasteText, sendRawKeys } from '@/lib/tmux';
+import { capturePaneContent, capturePaneInputSnapshot, checkTerminalProcess, hasSession, pasteText, sendRawKeys } from '@/lib/tmux';
 import { countImageRefs, waitForImageAttachments } from '@/lib/image-attach-detector';
 import { createCodexInputReceipt } from '@/lib/codex-input-receipt';
 import { readCodexInputState } from '@/lib/codex-input-state';
@@ -16,7 +16,7 @@ export const getInputQueue = (): InputQueue => {
   if (globalQueue.__purplemuxInputQueue) return globalQueue.__purplemuxInputQueue;
   const queue = new InputQueue(
     (tabId) => getStatusManager().getAllForClient()[tabId],
-    async (target, message, immediately, attemptedAt) => {
+    async (target, message, immediately, attemptedAt, requireReadableReceipt) => {
       const { sessionName, provider } = target;
       if (!await hasSession(sessionName)) throw new Error('Session not found');
       const paste = (text: string) => pasteText(sessionName, text);
@@ -27,12 +27,11 @@ export const getInputQueue = (): InputQueue => {
       if (receipt) {
         const previous = await receipt();
         if (previous.received) return { completed: previous.completed };
+        if (requireReadableReceipt && previous.unavailable) throw new InputDeliveryError('deliveryUnconfirmed');
         const process = await checkTerminalProcess(sessionName);
         if (process.isSafe || process.processName === 'unknown') throw new InputDeliveryError('terminalNotReady');
-        const [content, cursor] = await Promise.all([
-          capturePaneContent(sessionName, { escapeSequences: true }), getPaneCursorPosition(sessionName),
-        ]);
-        const inputState = readCodexInputState(content, cursor);
+        const snapshot = await capturePaneInputSnapshot(sessionName);
+        const inputState = snapshot ? readCodexInputState(snapshot.content, snapshot.cursor) : 'unknown';
         if (inputState !== 'empty') log.warn({ ...context, inputState }, 'input retained before paste');
         if (inputState === 'occupied') throw new InputDeliveryError('terminalHasDraft');
         if (inputState !== 'empty') throw new InputDeliveryError('terminalNotReady');

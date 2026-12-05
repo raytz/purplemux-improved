@@ -5,12 +5,12 @@ const mocks = vi.hoisted(() => ({
   paste: vi.fn(async () => {}),
   exists: vi.fn(async () => true),
   capture: vi.fn(async () => '›\n\n? for shortcuts'),
-  cursor: vi.fn(async (): Promise<{ x: number; y: number } | null> => ({ x: 2, y: 0 })),
-  receipt: vi.fn(async () => ({ received: false, completed: false })),
+  cursor: vi.fn(async (): Promise<{ x: number; y: number; width?: number } | null> => ({ x: 2, y: 0 })),
+  receipt: vi.fn(async (): Promise<{ received: boolean; completed: boolean; unavailable?: boolean }> => ({ received: false, completed: false })),
   status: { cliState: 'busy', workspaceId: 'ws', agentProviderId: 'codex' },
 }));
 vi.mock('@/lib/tmux', () => ({ sendRawKeys: mocks.send, pasteText: mocks.paste, hasSession: mocks.exists, capturePaneContent: mocks.capture,
-  getPaneCursorPosition: mocks.cursor,
+  capturePaneInputSnapshot: async () => ({ content: await mocks.capture(), cursor: await mocks.cursor() }),
   checkTerminalProcess: async () => ({ isSafe: false, processName: 'codex' }),
 }));
 vi.mock('@/lib/logger', () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn() }) }));
@@ -38,7 +38,7 @@ describe('queued terminal input delivery', () => {
   it.each([
     '› 确定\n\n? for shortcuts',
     '› \n\n  existing draft\n\n  GPT-6 · Full Access\n  ? for shortcuts',
-  ])('retains both messages instead of appending to a draft, then retries after it is cleared: %s', async (draft) => {
+  ])('retains both messages until the draft is cleared (case %#)', async (draft) => {
     mocks.status = { cliState: 'idle', workspaceId: 'ws', agentProviderId: 'codex' };
     mocks.capture.mockResolvedValue(draft);
     const queue = getInputQueue();
@@ -75,6 +75,24 @@ describe('queued terminal input delivery', () => {
     expect(mocks.capture).not.toHaveBeenCalled();
     expect(mocks.paste).not.toHaveBeenCalled();
     expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it('keeps a draft ruler queued and recovers when the pane shows an empty legacy composer', async () => {
+    const rule = '─'.repeat(80);
+    mocks.status = { cliState: 'idle', workspaceId: 'ws', agentProviderId: 'codex' };
+    mocks.capture.mockResolvedValue(`out\n${rule}\n› \n${rule}\n existing draft\n status`);
+    mocks.cursor.mockResolvedValue({ x: 2, y: 2, width: 80 });
+    const queue = getInputQueue();
+    queue.enqueue({ tabId: 'tab', workspaceId: 'ws', sessionName: 'session', provider: 'codex' }, { id: 'first', text: 'message', attachments: [] });
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(queue.snapshot('tab').messages).toHaveLength(1);
+    expect(mocks.paste).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
+    mocks.capture.mockResolvedValue(`out\n\n› \x1b[2mAsk Codex to do anything\x1b[0m\n\n${rule}\n ? for shortcuts`);
+    await vi.advanceTimersByTimeAsync(5500);
+    expect(mocks.paste).toHaveBeenCalledExactlyOnceWith('session', 'message');
+    expect(mocks.send).toHaveBeenCalledExactlyOnceWith('session', 'Enter');
+    expect(queue.snapshot('tab').messages).toHaveLength(0);
   });
 
   it('retains input if the composer cursor cannot be read', async () => {
@@ -152,6 +170,56 @@ describe('queued terminal input delivery', () => {
     await vi.advanceTimersByTimeAsync(500);
     expect(queue.snapshot('tab')).toMatchObject({ messages: [], sending: false, error: null });
     expect(mocks.paste).toHaveBeenCalledTimes(1);
+  });
+
+  it('submits once from an empty bordered composer and dequeues only after the receipt', async () => {
+    const border = '─'.repeat(44);
+    mocks.capture.mockResolvedValue(`${border}\n› \x1b[2mAsk Codex to do anything\x1b[0m\n${border}\n  model · context\n`);
+    mocks.cursor.mockResolvedValue({ x: 2, y: 1, width: 44 });
+    mocks.status = { cliState: 'idle', workspaceId: 'ws', agentProviderId: 'codex' };
+    mocks.receipt.mockResolvedValue({ received: false, completed: false });
+    const queue = getInputQueue();
+    queue.enqueue({ tabId: 'tab', workspaceId: 'ws', sessionName: 'session', provider: 'codex' }, { id: 'first', text: 'message', attachments: [] });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(mocks.paste).toHaveBeenCalledExactlyOnceWith('session', 'message');
+    expect(mocks.send).toHaveBeenCalledExactlyOnceWith('session', 'Enter');
+    expect(queue.snapshot('tab')).toMatchObject({ sending: true, messages: [{ id: 'first' }] });
+    mocks.receipt.mockResolvedValue({ received: true, completed: false });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(queue.snapshot('tab')).toMatchObject({ sending: false, messages: [], error: null });
+  });
+  it('rechecks a transient unknown after five seconds and submits once when idle', async () => {
+    mocks.status = { cliState: 'idle', workspaceId: 'ws', agentProviderId: 'codex' };
+    mocks.cursor.mockResolvedValueOnce(null);
+    const queue = getInputQueue();
+    queue.enqueue({ tabId: 'tab', workspaceId: 'ws', sessionName: 'session', provider: 'codex' }, { id: 'first', text: 'message', attachments: [] });
+    await queue.flush('tab');
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(mocks.cursor).toHaveBeenCalledTimes(1);
+    expect(mocks.paste).not.toHaveBeenCalled();
+    mocks.status.cliState = 'busy';
+    await vi.advanceTimersByTimeAsync(5500);
+    expect(mocks.paste).not.toHaveBeenCalled();
+    mocks.status.cliState = 'idle';
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(mocks.paste).toHaveBeenCalledExactlyOnceWith('session', 'message');
+    expect(mocks.send).toHaveBeenCalledExactlyOnceWith('session', 'Enter');
+    expect(queue.snapshot('tab').messages).toHaveLength(0);
+  });
+
+  it('allows the first unbound send but keeps submit-now read-only until the transcript returns', async () => {
+    mocks.status = { cliState: 'idle', workspaceId: 'ws', agentProviderId: 'codex' };
+    mocks.receipt.mockResolvedValue({ received: false, completed: false, unavailable: true });
+    const queue = getInputQueue();
+    queue.enqueue({ tabId: 'tab', workspaceId: 'ws', sessionName: 'session', provider: 'codex' }, { id: 'first', text: 'message', attachments: [] });
+    await vi.advanceTimersByTimeAsync(32_000);
+    await queue.flush('tab', true);
+    expect(queue.snapshot('tab')).toMatchObject({ error: 'deliveryUnconfirmed', messages: [{ id: 'first' }] });
+    mocks.receipt.mockResolvedValue({ received: true, completed: true });
+    await vi.advanceTimersByTimeAsync(5500);
+    expect(queue.snapshot('tab').messages).toHaveLength(0);
+    expect(mocks.paste).toHaveBeenCalledOnce();
+    expect(mocks.send).toHaveBeenCalledOnce();
   });
   it.each(['claude', 'codex'] as const)('uses %s immediate submission without interrupting through Escape', async (provider) => {
     mocks.status = { cliState: 'busy', workspaceId: 'ws', agentProviderId: provider };

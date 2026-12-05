@@ -18,7 +18,7 @@ export const createCodexInputReceipt = (target: IInputTarget, message: IQueuedIn
       throw new InputDeliveryError('sessionChanged');
     }
     sessionId ??= status.agentSessionId;
-    if (!sessionId) return { received: false, completed: false };
+    if (!sessionId || !status.agentSessionId) return { received: false, completed: false, unavailable: true };
     target.agentSessionId ??= sessionId;
     let entries;
     if (!parser) {
@@ -26,9 +26,14 @@ export const createCodexInputReceipt = (target: IInputTarget, message: IQueuedIn
       const boundSession = boundPath ? await readCodexSessionMeta(boundPath) : null;
       if (boundSession && boundSession.sessionId !== sessionId) throw new InputDeliveryError('sessionChanged');
       const session = boundSession ?? await findCodexSessionById(sessionId);
-      if (!session) return { received: false, completed: false };
-      parser = createCodexParser(session.jsonlPath);
-      entries = await parser.parseSince(since);
+      if (!session) return { received: false, completed: false, unavailable: true };
+      const candidate = createCodexParser(session.jsonlPath);
+      try {
+        entries = await candidate.parseSince(since);
+      } catch {
+        return { received: false, completed: false, unavailable: true };
+      }
+      parser = candidate;
     } else {
       entries = (await parser.parseIncremental()).newEntries;
     }

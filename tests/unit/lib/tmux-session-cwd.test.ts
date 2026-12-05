@@ -10,7 +10,22 @@ vi.mock('child_process', () => ({
 vi.mock('@/lib/pristine-env', () => ({ PRISTINE_ENV: mocks.env }));
 vi.mock('@/lib/logger', () => ({ createLogger: () => ({ debug: vi.fn(), warn: vi.fn() }) }));
 
-import { createSession, getSessionCwd, getSessionPanePid, getPaneCurrentCommand, capturePaneContent, killSession } from '@/lib/tmux';
+import { createSession, getSessionCwd, getSessionPanePid, getPaneCurrentCommand, capturePaneContent, capturePaneInputSnapshot, killSession } from '@/lib/tmux';
+
+describe('tmux input snapshots', () => {
+  const before = '%12 2 1 80 3';
+  const body = '\n› \x1b[2mplaceholder\x1b[0m\nfooter';
+  it('preserves blank rows and ANSI styles together with geometry from one invocation', async () => {
+    mocks.exec.mockClear().mockResolvedValueOnce({ stdout: `${before}\n${body}\n${before}\n` });
+    expect(await capturePaneInputSnapshot('session')).toEqual({ content: body, cursor: { x: 2, y: 1, width: 80 } });
+    expect(mocks.exec).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['%13 2 1 80 3', '%12 4 1 80 3', '%12 2 1 81 3', ''])('rejects inconsistent geometry (case %#)', async (after) => {
+    mocks.exec.mockResolvedValueOnce({ stdout: `${before}\n${body}\n${after}\n` });
+    expect(await capturePaneInputSnapshot('session')).toBeNull();
+  });
+});
 
 describe.skipIf(process.env.PMUX_TEST_TMUX !== '1')('real tmux session cwd recovery', () => {
   let tempDir: string;
