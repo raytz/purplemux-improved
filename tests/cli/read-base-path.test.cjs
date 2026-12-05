@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { readBasePath, readBakedBasePath, resolveBasePath, normalizeBasePath } =
+const { readBasePath, readBakedBasePath, resolveBasePath, normalizeBasePath, isUrlSafeBasePath } =
   require('../../scripts/read-base-path.cjs');
 
 let workspace;
@@ -84,4 +84,40 @@ test('resolveBasePath ignores the build artifact when it is disabled', () => {
   const resolved = resolveBasePath(workspace, { useBuildArtifact: false });
   assert.equal(resolved.basePath, '/from-config');
   assert.equal(resolved.baked, undefined);
+});
+
+test('isUrlSafeBasePath accepts URL-safe path segments only', () => {
+  assert.equal(isUrlSafeBasePath('/purplemux'), true);
+  assert.equal(isUrlSafeBasePath('/a/b'), true);
+  assert.equal(isUrlSafeBasePath('/a_b-c.d~e'), true);
+  assert.equal(isUrlSafeBasePath('/'), true);
+  assert.equal(isUrlSafeBasePath(''), true);
+
+  // 非 ASCII 会被 percent-encode，与 URL 解析后的 pathname 对不上
+  assert.equal(isUrlSafeBasePath('/工作台'), false);
+  // '#' 之后的内容在 URL 解析时被当成 fragment 截断
+  assert.equal(isUrlSafeBasePath('/a#b'), false);
+  // '?' 会被当成 query
+  assert.equal(isUrlSafeBasePath('/a?b'), false);
+  assert.equal(isUrlSafeBasePath('/a b'), false);
+  assert.equal(isUrlSafeBasePath('/a\\b'), false);
+});
+
+test('readBasePath ignores a basePath that is not URL safe', () => {
+  fs.writeFileSync(path.join(workspace, 'purplemux.config.json'), JSON.stringify({ basePath: '/工作台' }));
+  assert.equal(readBasePath(workspace), '');
+});
+
+test('readBasePath warns on a malformed config file instead of silently skipping it', () => {
+  fs.writeFileSync(path.join(workspace, 'purplemux.config.json'), '{not json');
+  const warnings = [];
+  const originalWarn = console.warn;
+  console.warn = (message) => warnings.push(String(message));
+  try {
+    assert.equal(readBasePath(workspace), '');
+  } finally {
+    console.warn = originalWarn;
+  }
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /不是合法的 JSON/);
 });

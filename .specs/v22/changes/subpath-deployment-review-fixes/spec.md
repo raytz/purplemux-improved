@@ -118,6 +118,107 @@ PR #100 把 `public/sw.js` 的通知图标从 `'/android-chrome-192x192.png'`
 这不是测试环境问题，而是真实约束：service worker 代码不应依赖
 在某些宿主上下文里可能不存在的全局对象。
 
+## 第五轮：代码评审发现（浏览器之外的客户端与安全回归）
+
+前四轮的验证聚焦在「浏览器内」与「服务端」两侧，遗漏了另一类边界：
+**在浏览器之外运行、拿不到运行时 shim 的客户端**。第五轮按评审意见逐条核实，
+确认下列问题成立并修复。
+
+### 问题 12（P0）：生产 `/_next/*` WebSocket 升级绕过认证（安全回归）
+
+`server.ts` 的 `startProd` 里新增了 `/_next/*` 的 upgrade 分支，
+但它被放在 `verifyWebSocketAuth` **之前**。对照 `origin/main`：
+改动前这些 upgrade 会落到认证检查并被 401 拒绝。
+
+服务绑定 `0.0.0.0` 时，任意 LAN 客户端发 `Upgrade: websocket /_next/anything`
+即可无会话/令牌直通内部 Next 服务器。
+
+修复：删除生产分支里认证之前的 `/_next/*` 短路，
+使 `startProd` 的认证门槛与 `origin/main` 完全一致。
+
+### 问题 13（P1）：hook 脚本与 Codex launcher 仍请求根路径
+
+以下客户端在浏览器/shim 之外运行，运行时前缀 shim 覆盖不到：
+
+- `status-hook.sh`、`codex-hook.sh`、`question-hook.sh`（`hook-settings.ts` 生成）；
+- `statusline.sh`（`statusline-script.ts` 生成）；
+- Codex launcher（`providers/codex/index.ts` 的 `fetchArgsOnce`）。
+
+PR 为 `pmuxi` CLI 做了同样的适配，却漏了这些。
+子路径部署下这些请求 404 且被 `|| true` / `exit 0` 吞掉，
+表现为会话状态永不更新、Codex 启动失败、用户提问无法浮出、statusline 为空。
+
+修复：统一从服务端发布的 `~/.purplemux/base-path` 读前缀并拼到请求 URL 上。
+
+### 问题 14（P1）：service worker 的 `importScripts` 用根绝对路径
+
+`public/sw.js` 的图标与 openWindow 都做了作用域转换，唯独
+`importScripts('/notification-history.js')` 没改。
+子路径部署下 SW 位于 `/<basePath>/sw.js`，该加载 404（直连与反代都如此），
+try/catch 只告警，导致 IndexedDB 通知历史零记录且无错误浮现。
+
+修复：改用相对路径 `'notification-history.js'`。
+
+### 问题 15（P1）：跨前缀草稿被丢弃，旧前缀缩略图不可访问
+
+- 草稿缩略图存的是「保存当时」的部署前缀。换 basePath 后，
+  `isUploadImageUrl` 只剥离当前前缀，旧前缀草稿被整条过滤掉，未发送附件静默消失；
+- 根路径草稿虽然通过过滤，但原样返回的地址在子路径下仍然 404。
+
+修复：恢复草稿时从缩略图自身的 `/api/uploads/...` 段重建当前部署下的地址。
+
+### 问题 16（P1）：健康探测的前缀候选不对称
+
+- `lock.ts` 的 `checkHealth` 只用「无前缀 + 本进程前缀」两个候选。
+  已有实例跑在另一个前缀时两者都 404，被判「不是 purplemux」而错误抢占锁；
+- `electron/main.ts` 的 `getServerHealth` 只探测单一 `${basePath}/api/health`，无回退，
+  根↔子路径升级重叠时桌面端会重复起服务并因撞锁而无法启动；
+- `electron/server-launcher.ts` 同样只认构建产物里的前缀。
+
+修复：三处统一为「无前缀 + 本进程前缀 + `base-path` 文件里的运行期前缀」，
+且 `base-path` 文件此刻仍保存着运行实例的前缀。
+
+### 问题 17（P1）：健康探测的超时回调重复推进回退链
+
+`lock.ts` 与 `electron/server-launcher.ts` 的 `checkHealth`：
+timeout 回调 `destroy()` 后调 `tryPath(index + 1)`，
+被销毁的请求又触发 `'error'` 回调再次 `tryPath(index + 1)`，
+第二次直接 `index >= paths.length` 提前 resolve(false)，
+在途回退探测的 resolve(true) 变 no-op。
+
+首个探测超时——恰是回退存在的目的场景——仍得到 unhealthy。
+
+修复：加 `settled` 标志，timeout 与 error 只推进一次。
+
+### 问题 18（P1）：Electron 的 app-update 请求与新窗口地址漏加前缀
+
+- `electron/main.ts` 的 `assertDesktopIdle` POST `/api/app-update` 未加前缀，
+  404 导致 `response.ok` 为 false，每次安装更新都误报「有任务在运行」；
+- `electron/app-update-preferences.ts` 保存跳过版本同样请求根路径；
+- `electron/main.ts` 的 `resolveCurrentUrl` 回退 URL 未加前缀，
+  主窗口 URL 不可读时「新窗口」菜单打开 404 页。
+
+### 问题 19（P1）：非 URL 安全的 basePath 静默失效
+
+`stripBase` 用原始 `BASE_PATH` 与 percent-encoded 的 pathname 比较，
+非 ASCII 前缀（如 `/工作台`）永不匹配——所有 WS 落入无路由的代理，
+而启动日志声称成功。含 `#` 的前缀会在 URL 解析时被截断。
+
+修复：配置解析阶段校验 basePath 是否 URL 安全，
+不安全时显式告警并忽略该配置；同时 `stripBase` 对编码形态一并比较。
+
+### 问题 20（P2）：若干次要问题
+
+- `read-base-path.cjs` 把「JSON 格式错误」与「文件缺失」一起吞掉，
+  与「无静默回退，显式告警」的原则矛盾 → 区分处理并告警；
+- `tools-required.tsx` 的 `from` 校验跑在 Next 已 percent-decoded 的值上，
+  含编码空格的深链被丢弃 → 允许空格并重新编码；
+- 启动横幅的 `${urls[0]}/login` 未加前缀 → 补上前缀；
+- fetch shim 的字符串分支只处理根相对字符串，绝对同源 URL 字符串绕过前缀
+  → 字符串输入同样走同源归一化；
+- `electron/main.ts` 的 `readBasePath()` 没有 dev 守卫，
+  dev 会读到上次构建遗留的产物 → `!app.isPackaged` 时跳过产物读取。
+
 ## 验收标准
 
 1. 生产运行时从实际运行的构建产物读取 basePath：覆盖「从其他 cwd 启动的安装包」
@@ -145,6 +246,16 @@ PR #100 把 `public/sw.js` 的通知图标从 `'/android-chrome-192x192.png'`
     （服务端路径容错），避免把直连的偶然成功当作缺陷已修复。
 13. 子路径部署与根路径部署都通过浏览器端到端验证：无前缀请求 404、
     有前缀请求正常、鉴权不被绕过、WebSocket 连通、资源与页面链接均带前缀。
-14. 运行相关测试、完整 TypeScript 检查与改动文件 ESLint，并记录实际结果与限制。
+14. 生产环境的 `/_next/*` WebSocket 升级必须经过认证检查，
+    与 `origin/main` 的认证门槛一致；不因子路径适配而降低安全性。
+15. hook 脚本、statusline 脚本与 Codex launcher 在子路径部署下请求带前缀的路径，
+    根路径部署下请求根路径；覆盖两种前缀。
+16. service worker 的 `importScripts` 使用相对路径，子路径下能加载到通知历史脚本。
+17. 跨前缀草稿能恢复并指向当前部署；根路径草稿在子路径下也指向当前部署。
+18. 健康探测覆盖「无前缀 / 本进程前缀 / 运行期发布前缀」三个候选；
+    首个候选超时不会跳过后续候选。
+19. Electron 的 app-update、空闲检查与新窗口地址都带上前缀。
+20. 非 URL 安全的 basePath 被显式拒绝并告警，不静默失效。
+21. 运行相关测试、完整 TypeScript 检查与改动文件 ESLint，并记录实际结果与限制。
 
 见 [任务](./task.md) 和 [实施与验证](./result.md)。

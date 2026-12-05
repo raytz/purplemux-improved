@@ -50,7 +50,27 @@ describe('attachment drafts', () => {
     vi.stubEnv('NEXT_PUBLIC_BASE_PATH', '/purplemux');
     const attachment = { id: '1', path: '/uploads/image.png', filename: 'image.png', thumbnail: '/api/uploads/ws/tab/image.png' };
     saveAttachmentDraft('tab1', [attachment]);
-    expect(loadAttachmentDraft('tab1')).toEqual([attachment]);
+    // 旧草稿的缩略图指向根路径，子路径部署下会 404；
+    // 恢复时重建为当前部署前缀，其余字段保持不变。
+    expect(loadAttachmentDraft('tab1')).toEqual([
+      { ...attachment, thumbnail: '/purplemux/api/uploads/ws/tab/image.png' },
+    ]);
+  });
+
+  it('restores drafts written under a previous sub-path prefix', () => {
+    const data = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => data.set(key, value),
+      removeItem: (key: string) => data.delete(key),
+    });
+    vi.stubEnv('NEXT_PUBLIC_BASE_PATH', '/purplemux');
+    // 换过 basePath 后，旧前缀的草稿也要能恢复并指向当前部署。
+    const attachment = { id: '1', path: '/uploads/image.png', filename: 'image.png', thumbnail: '/old/api/uploads/ws/tab/image.png' };
+    saveAttachmentDraft('tab1', [attachment]);
+    expect(loadAttachmentDraft('tab1')).toEqual([
+      { ...attachment, thumbnail: '/purplemux/api/uploads/ws/tab/image.png' },
+    ]);
   });
 
   it('still rejects thumbnails that are not upload images', () => {

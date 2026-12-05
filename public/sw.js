@@ -1,5 +1,7 @@
 try {
-  importScripts('/notification-history.js');
+  // 用相对路径：service worker 注册在 /<basePath>/sw.js 时，
+  // 根绝对路径 '/notification-history.js' 在子路径部署下会 404。
+  importScripts('notification-history.js');
 } catch (error) {
   console.warn('Notification history unavailable', error);
 }

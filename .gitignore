@@ -61,3 +61,7 @@ next-env.d.ts
 
 # 本地部署配置（含 basePath 等按环境不同的值）
 purplemux.config.json
+
+# 本地子路径部署验证用的临时产物
+.pmuy-run/
+.pmux-run/

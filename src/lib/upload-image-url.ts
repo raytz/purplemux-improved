@@ -14,3 +14,21 @@ export const buildUploadImageUrl = (segments: string[]): string =>
  */
 export const isUploadImageUrl = (url: string): boolean =>
   withoutBase(url).startsWith(UPLOAD_IMAGE_PATH_PREFIX);
+
+/**
+ * 从上传接口地址里取出应用内部路径（与 basePath 无关），再拼出当前部署下的地址。
+ *
+ * 草稿的 thumbnail 是「保存当时」的部署前缀下的地址，换过 basePath 后
+ * 它会指向不存在的路径。去掉任意前缀后取 '/api/uploads/...' 这段
+ * 应用内部路径重新拼接，得到当前部署下可用的地址。
+ *
+ * 不是上传接口的地址原样返回。
+ */
+export const uploadImageUrlFromAnyPrefix = (url: string): string | undefined => {
+  const marker = url.indexOf(UPLOAD_IMAGE_PATH_PREFIX);
+  if (marker < 0) return undefined;
+  // marker 处是 '/api/uploads/' 的起始斜杠，其后是各段路径
+  const suffix = url.slice(marker + UPLOAD_IMAGE_PATH_PREFIX.length).split('/').filter(Boolean);
+  if (!suffix.length) return undefined;
+  return buildUploadImageUrl(suffix);
+};

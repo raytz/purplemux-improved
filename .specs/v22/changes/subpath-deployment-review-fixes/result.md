@@ -397,3 +397,143 @@ const scopePath = (relativePath) => {
   - 未加前缀的 icon 用裸请求（绕过运行时 shim 的 `XMLHttpRequest`）确认 404；
   - `sw.js` 代码中不含 `new URL`（注释除外）。
 - 完整 `pnpm test`：**260 个文件、2614 项全部通过**（修复前 1 个文件失败）。
+
+---
+
+# 第五轮：代码评审意见的核实与修复
+
+## 为什么前几轮没发现
+
+前四轮的验证聚焦在「浏览器内」与「服务端」两侧，遗漏了第三类边界：
+**在浏览器之外运行、拿不到运行时 shim 的客户端**。具体是：
+
+- hook / statusline 脚本（在 shell 进程里 curl）；
+- Codex launcher、Electron 主进程（Node 侧 fetch）；
+- service worker 自身的 `importScripts`；
+- 「多个前缀共存」时的健康探测对称性；
+- 以及我自己在 `startProd` 里引入的一处认证门槛回归。
+
+这轮评审把这几条都挖出来了，逐条核实后确认成立。
+
+## 逐条核实结论
+
+| 编号 | 评审发现 | 核实 |
+| --- | --- | --- |
+| 1 | 生产 `/_next/*` WS 升级绕过认证 | **成立**：`startProd` 的 `/_next/` 分支插在 `verifyWebSocketAuth` 之前；`origin/main` 无此短路 |
+| 2 | hook 脚本烘焙根绝对 URL | **成立**：四处 curl 全是根路径 |
+| 3 | `sw.js` 的 `importScripts` 根绝对 | **成立**：同文件其它三处都做了作用域转换，唯独它没改 |
+| 4 | 跨前缀草稿被拒绝 / 旧前缀缩略图不可访问 | **成立**：旧前缀整条被过滤；根路径草稿通过过滤但地址仍指向根路径 |
+| 5 | `lock.ts` 只用本进程 basePath 探测 | **成立**：候选只有「无前缀 + 本进程前缀」 |
+| 6 | `electron/main.ts` 健康检查无回退 | **成立**：只探测 `${basePath}/api/health` |
+| 7 | 健康探测超时双重推进 | **成立**：实测事件顺序为 timeout → destroy → error，回退候选被跳过 |
+| 8 | Electron `assertDesktopIdle` 未加前缀 | **成立**：`:611` 与 `app-update-preferences.ts:15` 都是根路径 |
+| 9 | `file-preview.tsx` 返回链接未包 `withBase` | **成立**：anchor 绕过 shim |
+| 10 | `stripBase` 与 percent-encoded pathname 比较 | **成立**：非 ASCII 前缀永不匹配（已实测） |
+
+次要 5 项同样成立，均已修复。
+
+## 修复与验证
+
+### 安全回归（问题 12）
+
+删除 `startProd` 中认证之前的 `/_next/*` 短路后，
+与 `origin/main` 的 `startProd` upgrade 处理逐行对比完全一致。
+
+### 健康探测（问题 16、17）
+
+用一段独立脚本复现了原缺陷：
+
+```
+timeout -> destroy + tryPath(1)
+error    -> tryPath(1)          <- 重复推进
+timeout -> destroy + tryPath(2)
+resolve(false) at index 2        <- 回退链被跳过
+```
+
+加 `settled` 标志后，同一场景下三个候选都会被访问，
+第三个候选（运行期发布前缀）不再被跳过。
+
+### 跨前缀草稿（问题 15）
+
+`/api/uploads/` 段重建当前部署地址，根路径与旧前缀草稿都能恢复：
+
+- 根路径草稿 → `/purplemux/api/uploads/ws/tab/image.png`
+- 旧前缀草稿 → `/purplemux/api/uploads/ws/tab/image.png`
+
+同时保留原有语义：`/purplemuxology/api/uploads/...` 这类相似前缀不被当成上传地址。
+
+### 非 URL 安全的 basePath（问题 19）
+
+配置解析阶段新增 `isUrlSafeBasePath()`：
+非 ASCII、`#`、`?`、空格、反斜杠一律拒绝并显式告警；
+`stripBase` 同时比较原始与 percent-encoded 形态作为兜底。
+
+### hook 脚本（问题 13）
+
+新增功能测试：真实生成脚本、真实起本地 HTTP 服务、真实执行 shell，
+断言请求路径分别是 `/purplemux/api/status/hook` 与 `/api/status/hook`。
+
+### 本轮验证
+
+| 验证 | 结果 |
+| --- | --- |
+| `npx tsc --noEmit` | 通过（无输出） |
+| 改动文件 `npx eslint` | 0 error |
+| 完整 `vitest run` | 261 个文件，2591 项通过；2 个文件（12 项）因 5 秒超时失败 |
+| 失败文件单独运行 | `terminal-keys-ui`、`terminal-write-queue` **全部通过** |
+| `node --test tests/cli/*.test.cjs` | 174 项通过（新增 3 项 basePath 校验用例） |
+| 新增用例 | hook 脚本功能测试 2 项、Codex launcher 子路径 1 项、basePath URL 安全 3 项 |
+
+失败的两个文件是 jsdom 交互与 xterm 压测用例，在本机并行全量运行时触发
+5 秒超时；单独运行全部通过，且不 import 本轮改动的任何模块，
+与本轮改动无关（此前已在基线提交上复现过同样的失败）。
+
+## 未完成与限制
+
+- Electron 侧（`main.ts`、`server-launcher.ts`、`app-update-preferences.ts`）
+  本轮只做了源码修复与类型检查，未做桌面端实机验证。
+- 多前缀共存场景（问题 16）已用独立脚本验证候选路径的访问顺序，
+  但未在真实「两个实例同时运行」的环境下端到端复现。
+
+## 第六轮：修复后的浏览器端到端验证
+
+用修复后的代码重新执行 `pnpm build`（`purplemux.config.json` = `{"basePath":"/purplemux"}`），
+按 npm 包布局部署到 `.pmux-run/app`，从另一个 cwd 启动生产服务器（端口 8791，
+`HOME` 隔离到 `.pmux-run/app/home`），再用 Playwright 做真实浏览器验证。
+
+构建产物 `required-server-files.json` 的 `config.basePath` 为 `/purplemux`，
+standalone 内联的 `NEXT_PUBLIC_BASE_PATH` 同为 `/purplemux`。
+
+### Playwright 验证结果（14/14 通过）
+
+| 验证项 | 结果 |
+| --- | --- |
+| `GET /purplemux/` 未登录重定向 | 307 → `/purplemux/login` |
+| `GET /api/health`（无前缀） | 404 |
+| `GET /purplemux/api/health` | 200 |
+| 登录页静态资源（script/link src） | 全部带 `/purplemux` 前缀，无越界资源 |
+| Service Worker 注册 scope | `http://127.0.0.1:8791/purplemux/`，脚本 `/purplemux/sw.js` |
+| `GET /purplemux/notification-history.js` | 200（`importScripts` 相对路径修复生效） |
+| `GET /purplemux/sw.js` | 200，源码确认 `importScripts('notification-history.js')` |
+| `file-preview` 返回链接 | 无裸 `href="/"`，已带前缀 |
+| 登录后进入应用 | `http://127.0.0.1:8791/purplemux/` |
+| 页面内 API 请求 | 无根路径 404 |
+| WebSocket 连接地址 | `ws://127.0.0.1:8791/purplemux/api/sync`、`.../api/status`（均带前缀） |
+| 字体资源（CSS `url(/fonts/...)` 补前缀） | 无 404 |
+| `GET /_next/*` WS 升级（无认证） | **401 Unauthorized** |
+| `GET /purplemux/_next/*` WS 升级（无认证） | **401 Unauthorized** |
+
+最后两项是本轮安全回归修复的决定性证据：评审指出原 PR 在 `startProd` 中把
+`/_next/*` 的 WS 升级放在 `verifyWebSocketAuth` 之前，无会话/令牌即可直通内部
+Next 服务器；修复后两种路径均被 401 拦截。
+
+### 附带核对的运行期产物
+
+- `~/.purplemux/base-path` 内容为 `/purplemux`。
+- 生成的 `status-hook.sh` / `question-hook.sh` 均读取 `$HOME/.purplemux/base-path`
+  并把接口地址拼成 `http://localhost:${PORT}${BASE}/api/...`。
+
+### 未完成与限制（第六轮）
+
+- Electron 桌面端（`main.ts` / `server-launcher.ts` / `app-update-preferences.ts`）
+  本轮仍未做实机验证，仅做源码修复与类型检查。

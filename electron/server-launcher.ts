@@ -11,10 +11,11 @@ const PORT_BUSY_GRACE_MS = 30_000;
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * 子路径部署时健康检查接口带 basePath 前缀。依次尝试无前缀与带前缀路径，
- * 避免把运行正常的实例误判为不可用。
+ * 子路径部署时健康检查接口带 basePath 前缀。依次尝试无前缀、构建产物里的前缀，
+ * 以及服务端发布在 base-path 文件里的运行期前缀，避免把运行正常的实例误判为不可用。
  */
 const healthPaths = (): string[] => {
+  const prefixes = [''];
   const appDir = process.env.__PMUX_APP_DIR_UNPACKED || process.env.__PMUX_APP_DIR || process.cwd();
   for (const file of [
     path.join(appDir, '.next', 'standalone', '.next', 'required-server-files.json'),
@@ -25,21 +26,39 @@ const healthPaths = (): string[] => {
       const basePath = parsed?.config?.basePath;
       if (typeof basePath === 'string' && basePath && basePath !== '/') {
         const prefix = basePath.startsWith('/') ? basePath.replace(/\/+$/, '') : `/${basePath.replace(/\/+$/, '')}`;
-        return ['/api/health', `${prefix}/api/health`];
+        prefixes.push(prefix);
+        break;
       }
     } catch {
       // 产物不存在：按根路径处理
     }
   }
-  return ['/api/health'];
+  // 运行实例的前缀可能与构建产物不同（升级换前缀时），base-path 文件里保存的是它。
+  try {
+    const persisted = fs.readFileSync(path.join(os.homedir(), '.purplemux', 'base-path'), 'utf-8').trim();
+    if (persisted) {
+      prefixes.push(persisted.startsWith('/') ? persisted.replace(/\/+$/, '') : `/${persisted.replace(/\/+$/, '')}`);
+    }
+  } catch {
+    // 文件不存在：没有额外候选
+  }
+  return [...new Set(prefixes.map((prefix) => `${prefix}/api/health`))];
 };
 
 const isPurplemuxServerHealthy = (port: number): Promise<boolean> =>
   new Promise((resolve) => {
     const paths = healthPaths();
+    let settled = false;
+    // 同一个请求可能先后触发 'timeout' 与 'error'（timeout 里 destroy 后），
+    // 若不设标志，回退链会被推进两次而跳过中间候选。
+    const settle = (healthy: boolean) => {
+      if (settled) return;
+      settled = true;
+      resolve(healthy);
+    };
     const tryPath = (index: number) => {
       if (index >= paths.length) {
-        resolve(false);
+        settle(false);
         return;
       }
       const req = http.get(`http://127.0.0.1:${port}${paths[index]}`, { timeout: 1500 }, (res) => {
@@ -50,14 +69,18 @@ const isPurplemuxServerHealthy = (port: number): Promise<boolean> =>
         res.on('end', () => {
           try {
             const data = JSON.parse(body) as { app?: string };
-            resolve(data.app === 'purplemux');
+            settle(data.app === 'purplemux');
           } catch {
             tryPath(index + 1);
           }
         });
       });
-      req.on('error', () => tryPath(index + 1));
+      req.on('error', () => {
+        if (settled) return;
+        tryPath(index + 1);
+      });
       req.on('timeout', () => {
+        if (settled) return;
         req.destroy();
         tryPath(index + 1);
       });

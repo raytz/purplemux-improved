@@ -36,8 +36,10 @@ const ToolsRequiredPage = () => {
   const t = useTranslations('toolsRequired');
   const router = useRouter();
   // 只接受站内绝对路径，避免跳到站外；子路径部署时前缀由 withBase 补上。
+  // Next 的 router.query 已经 percent-decode，因此含空格的深链会以空格出现；
+  // 这里允许站内路径里的空格（但仍拒绝控制字符与反斜杠），跳转前再重新编码。
   const rawFrom = (router.query.from as string) || '/';
-  const from = /^\/(?!\/)/.test(rawFrom) && !/[\x00-\x20\x7f\\]/.test(rawFrom) ? rawFrom : '/';
+  const from = /^\/(?!\/)/.test(rawFrom) && !/[\x00-\x1f\x7f\\]/.test(rawFrom) ? rawFrom : '/';
   const { status, checking, recheck } = useRuntimePreflight();
   const [installTarget, setInstallTarget] = useState<{ command: string; label: string } | null>(null);
   const [codexGuideOpen, setCodexGuideOpen] = useState(false);
@@ -45,7 +47,7 @@ const ToolsRequiredPage = () => {
   useEffect(() => {
     if (status && isRuntimeOk(status)) {
       // from 来自服务端 resolvedUrl（不含 basePath），子路径部署时需要补前缀。
-      window.location.href = withBase(from);
+      window.location.href = withBase(encodeURI(from));
     }
   }, [status, from]);
 

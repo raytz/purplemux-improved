@@ -10,6 +10,7 @@ const log = createLogger('lock');
 
 const BASE_DIR = path.join(os.homedir(), '.purplemux');
 const LOCK_FILE = path.join(BASE_DIR, 'pmux.lock');
+const BASE_PATH_FILE = path.join(BASE_DIR, 'base-path');
 
 interface ILockData {
   pid: number;
@@ -45,14 +46,45 @@ const isPidAlive = (pid: number): boolean => {
   }
 };
 
+/**
+ * 候选的健康检查路径。
+ *
+ * 已有实例可能跑在另一个 basePath 下（例如升级把 /foo 换成了 /purplemux，
+ * 或反过来）。此时本进程的 basePath 与运行实例的前缀不一致，
+ * 只探测「无前缀 + 本进程前缀」两个候选都会 404，
+ * 会被误判为「不是 purplemux」而错误抢占正在使用的锁。
+ *
+ * 因此还要把服务端发布在 base-path 文件里的运行期前缀纳入候选，
+ * 那个文件此刻仍保存着运行实例的前缀。
+ */
+const healthPaths = (): string[] => {
+  const prefixes = ['', withBase('/api/health')];
+  try {
+    const persisted = fs.readFileSync(BASE_PATH_FILE, 'utf-8').trim();
+    if (persisted) {
+      const normalized = persisted.startsWith('/') ? persisted.replace(/\/+$/, '') : `/${persisted.replace(/\/+$/, '')}`;
+      prefixes.push(`${normalized}/api/health`);
+    }
+  } catch {
+    // 文件不存在：没有额外候选
+  }
+  return [...new Set(prefixes)];
+};
+
 const checkHealth = (port: number): Promise<boolean> =>
   new Promise((resolve) => {
-    // 子路径部署时健康检查接口带 basePath 前缀；同时尝试无前缀路径，
-    // 避免升级前后的实例被误判为「不是 purplemux」而错误抢占锁。
-    const paths = ['/api/health', withBase('/api/health')];
+    const paths = healthPaths();
+    let settled = false;
+    // 同一个请求可能先后触发 'timeout' 与 'error'（timeout 里 destroy 后），
+    // 若不设标志，回退链会被推进两次而跳过中间候选。
+    const settle = (healthy: boolean) => {
+      if (settled) return;
+      settled = true;
+      resolve(healthy);
+    };
     const tryPath = (index: number) => {
       if (index >= paths.length) {
-        resolve(false);
+        settle(false);
         return;
       }
       const req = http.get(`http://127.0.0.1:${port}${paths[index]}`, { timeout: 2000 }, (res) => {
@@ -63,14 +95,18 @@ const checkHealth = (port: number): Promise<boolean> =>
         res.on('end', () => {
           try {
             const data = JSON.parse(body);
-            resolve(data.app === 'purplemux');
+            settle(data.app === 'purplemux');
           } catch {
             tryPath(index + 1);
           }
         });
       });
-      req.on('error', () => tryPath(index + 1));
+      req.on('error', () => {
+        if (settled) return;
+        tryPath(index + 1);
+      });
       req.on('timeout', () => {
+        if (settled) return;
         req.destroy();
         tryPath(index + 1);
       });

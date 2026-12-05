@@ -152,10 +152,19 @@ if (!dev && baked === undefined) {
 // 拿不到 Next 的构建期内联，只能读这个变量，从而与 Next 侧使用同一前缀。
 process.env.NEXT_PUBLIC_BASE_PATH = BASE_PATH;
 
-const stripBase = (pathname: string): string =>
-  BASE_PATH && (pathname === BASE_PATH || pathname.startsWith(`${BASE_PATH}/`))
-    ? (pathname.slice(BASE_PATH.length) || '/')
-    : pathname;
+// 请求里的 pathname 是 percent-encoded 形态，BASE_PATH 可能是原始形态。
+// 两者都做一次归一化再比较，避免非 ASCII 前缀永不匹配。
+const encodedBasePath = BASE_PATH ? encodeURI(BASE_PATH) : '';
+
+const stripBase = (pathname: string): string => {
+  if (!BASE_PATH) return pathname;
+  const candidates = [BASE_PATH, encodedBasePath];
+  for (const base of candidates) {
+    if (pathname === base) return '/';
+    if (pathname.startsWith(`${base}/`)) return pathname.slice(base.length) || '/';
+  }
+  return pathname;
+};
 
 const shutdownWs = async () => {
   stopIdleTabReclamation();
@@ -375,11 +384,6 @@ const startProd = async (port: number, appDir: string, bindHost: string): Promis
     const url = new URL(request.url ?? '', `http://localhost:${port}`);
     const pathname = stripBase(url.pathname);
 
-    if (pathname.startsWith('/_next/')) {
-      proxyUpgrade(request, socket, head, internalPort);
-      return;
-    }
-
     if (NO_AUTH_WS_PATHS.has(pathname)) {
       handleWsUpgrade(wsServers, request, socket, head, port);
       return;
@@ -497,7 +501,7 @@ export const start = async (opts?: IStartOptions): Promise<IStartResult> => {
   }
   console.log(`  \x1b[2m➜\x1b[0m  Mode:   \x1b[33m${mode}\x1b[0m`);
   const authStatus = !credentials
-    ? `\x1b[33mwaiting for onboarding\x1b[0m \x1b[2m(${urls[0]}/login)\x1b[0m`
+    ? `\x1b[33mwaiting for onboarding\x1b[0m \x1b[2m(${urls[0]}${BASE_PATH}/login)\x1b[0m`
     : credentials.init
       ? `\x1b[33minit password\x1b[0m \x1b[2m(onboarding required)\x1b[0m`
       : `\x1b[32mconfigured\x1b[0m`;

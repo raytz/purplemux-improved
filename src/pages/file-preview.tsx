@@ -4,6 +4,7 @@ import { ArrowLeft } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { buttonVariants } from '@/components/ui/button';
 import { buildSessionFileUrl, getSessionFileReturnUrl } from '@/lib/session-file-url';
+import { withBase } from '@/lib/base-path';
 import { requireAuth } from '@/lib/require-auth';
 import { loadMessagesServer } from '@/lib/load-messages';
 
@@ -21,7 +22,8 @@ const FilePreview = ({ name, src, returnTo }: IFilePreviewProps) => {
     <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
       <Head><title>{name || t('error')}</title><meta name="referrer" content="no-referrer" /></Head>
       <header className="flex shrink-0 items-center gap-3 border-b px-3 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
-        <a href={returnTo} className={buttonVariants({ variant: 'ghost', className: 'min-h-11 min-w-11 gap-2 px-3' })}>
+        {/* anchor 不会经过 fetch shim，子路径部署时必须自己补前缀 */}
+        <a href={withBase(returnTo)} className={buttonVariants({ variant: 'ghost', className: 'min-h-11 min-w-11 gap-2 px-3' })}>
           <ArrowLeft aria-hidden="true" />{t('back')}
         </a>
         <h1 className="min-w-0 truncate text-sm font-medium" title={name}>{name}</h1>

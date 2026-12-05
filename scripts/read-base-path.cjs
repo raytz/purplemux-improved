@@ -21,19 +21,59 @@ function normalizeBasePath(value) {
   return s.replace(/\/+$/, '');
 }
 
+/**
+ * basePath 必须是 URL 安全的路径段序列。
+ *
+ * 运行期前缀要同时用于「拼接请求路径」和「与 URL 解析后的 pathname 比较」，
+ * 因此必须满足：
+ * - 只含 URL 安全字符（非 ASCII 会被 percent-encode，与 pathname 比较时对不上）；
+ * - 不含 '#'（会被当成 fragment，其后内容在 URL 解析时被截断）；
+ * - 不含 '?'（会被当成 query）、空格与控制字符。
+ *
+ * 不满足时返回 null，由调用方告警并拒绝该配置，
+ * 而不是让前缀静默失效（表现为 WebSocket 全部连不上、页面 404）。
+ */
+function isUrlSafeBasePath(value) {
+  if (typeof value !== 'string') return false;
+  const s = value.trim();
+  if (!s || s === '/') return true;
+  if (!s.startsWith('/')) return false;
+  // 每一段都必须是 URL 安全字符（unreserved + 子分隔符里的连字符/点/下划线/~）
+  return /^\/(?:[A-Za-z0-9._~-]+(?:\/[A-Za-z0-9._~-]+)*)?$/.test(s.replace(/\/+$/, ''));
+}
+
 function readBasePath(root = process.cwd()) {
   const candidates = [
     path.join(root, 'purplemux.config.json'),
     path.join(os.homedir(), '.purplemux', 'config.json'),
   ];
   for (const file of candidates) {
+    let raw;
     try {
-      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+      raw = fs.readFileSync(file, 'utf8');
+    } catch {
+      /* 文件不存在：继续尝试下一个候选 */
+      continue;
+    }
+    try {
+      const parsed = JSON.parse(raw);
       if (parsed && typeof parsed.basePath === 'string') {
+        if (!isUrlSafeBasePath(parsed.basePath)) {
+          console.warn(
+            `[basePath] ${file} 的 basePath "${parsed.basePath}" 不是 URL 安全的路径，` +
+            '已忽略该配置（改为根路径部署）。' +
+            'basePath 只能包含字母、数字与 . _ ~ - 等 URL 安全字符，且不能包含 # ? 或空格。',
+          );
+          continue;
+        }
         return normalizeBasePath(parsed.basePath);
       }
     } catch {
-      /* 文件不存在或不是合法 JSON：跳过 */
+      /* 配置文件存在但不是合法 JSON：显式告警，不能与「文件缺失」混为一谈，
+         否则解析失败会静默回退到根路径部署。 */
+      console.warn(
+        `[basePath] ${file} 不是合法的 JSON，已忽略该配置文件。`,
+      );
     }
   }
   return '';
@@ -56,7 +96,16 @@ function readBakedBasePath(appDir = process.cwd()) {
     try {
       const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
       const baked = parsed?.config?.basePath;
-      if (typeof baked === 'string') return normalizeBasePath(baked);
+      if (typeof baked === 'string') {
+        if (!isUrlSafeBasePath(baked)) {
+          console.warn(
+            `[basePath] 构建产物 ${file} 的 basePath "${baked}" 不是 URL 安全的路径，已忽略。` +
+            'basePath 只能包含字母、数字与 . _ ~ - 等 URL 安全字符，且不能包含 # ? 或空格。',
+          );
+          continue;
+        }
+        return normalizeBasePath(baked);
+      }
     } catch {
       /* 产物不存在或不是合法 JSON：继续尝试下一个候选路径 */
     }
@@ -82,4 +131,10 @@ function resolveBasePath(appDir = process.cwd(), options = {}) {
   return { basePath: baked ?? configured, baked, configured };
 }
 
-module.exports = { readBasePath, readBakedBasePath, resolveBasePath, normalizeBasePath };
+module.exports = {
+  readBasePath,
+  readBakedBasePath,
+  resolveBasePath,
+  normalizeBasePath,
+  isUrlSafeBasePath,
+};

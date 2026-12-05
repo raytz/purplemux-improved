@@ -68,8 +68,18 @@ export function installBasePathShim(): void {
   const nativeFetch = window.fetch.bind(window);
   window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
     if (typeof input === 'string') {
-      // 字符串输入按站点根相对路径处理；绝对地址（'https://…'）不受影响。
-      input = withBase(input);
+      // 根相对字符串直接补前缀；绝对地址先判断是否同源，
+      // 同源的绝对地址也要补前缀（跨域的保持原样）。
+      if (input.startsWith('/')) {
+        input = withBase(input);
+      } else {
+        try {
+          const u = new URL(input, window.location.href);
+          input = withBaseSameOrigin(u, window.location.origin).href;
+        } catch {
+          /* 不是合法 URL：保持原样 */
+        }
+      }
     } else if (input instanceof URL) {
       input = withBaseSameOrigin(new URL(input.toString()), window.location.origin);
     } else if (input instanceof Request) {
