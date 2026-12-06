@@ -40,11 +40,13 @@ interface IQueueEntry {
   sending: boolean;
   error: string | null;
   waiting?: { seq: number; sawBusy: boolean };
-  attempt?: { id: string; at: number };
+  attempt?: { id: string; at: number; requireReadableReceipt?: boolean };
   nextReceiptCheckAt?: number;
 }
 
 const isIdle = (state: TCliState) => state === 'idle' || state === 'ready-for-review';
+const failedBeforeWrite = (entry: IQueueEntry) => !entry.attempt?.requireReadableReceipt
+  && (entry.error === 'terminalNotReady' || entry.error === 'terminalHasDraft');
 
 export class InputQueue {
   private entries = new Map<string, IQueueEntry>();
@@ -53,7 +55,7 @@ export class InputQueue {
 
   constructor(
     private readonly status: (tabId: string) => IQueueStatus | undefined,
-    private readonly deliver: (target: IInputTarget, message: IQueuedInput, immediately: boolean, attemptedAt?: number) => Promise<void | { completed: boolean }>,
+    private readonly deliver: (target: IInputTarget, message: IQueuedInput, immediately: boolean, attemptedAt?: number, requireReadableReceipt?: boolean) => Promise<void | { completed: boolean }>,
     private readonly checkReceipt?: (target: IInputTarget, message: IQueuedInput, since: number) => Promise<{ received: boolean; completed: boolean }>,
   ) {}
 
@@ -94,9 +96,10 @@ export class InputQueue {
     this.canceled.set(tabId, canceled);
     entry.messages = entry.messages.filter((item) => item.id !== id);
     if (entry.attempt?.id === id) {
+      const beforeWrite = failedBeforeWrite(entry);
       entry.attempt = undefined;
       // Canceling a partial send does not clear the terminal's editable draft.
-      if (entry.error) entry.error = 'sendFailed';
+      if (entry.error) entry.error = beforeWrite ? null : 'sendFailed';
     }
     if (!entry.messages.length && !entry.sending) this.entries.delete(tabId);
   }
@@ -170,23 +173,29 @@ export class InputQueue {
       return;
     }
     if (status.cliState === 'inactive' || status.cliState === 'unknown') return;
-    if (!immediately && (entry.error || entry.waiting || !isIdle(status.cliState))) return;
+    const beforeWrite = failedBeforeWrite(entry);
+    const retryReadyCheck = beforeWrite && entry.error === 'terminalNotReady'
+      && Date.now() >= (entry.nextReceiptCheckAt ?? 0);
+    if (!immediately && ((entry.error && !retryReadyCheck) || entry.waiting || !isIdle(status.cliState))) return;
 
     entry.sending = true;
     entry.error = null;
     const message = entry.messages[0];
     try {
-      if (entry.attempt?.id !== message.id) entry.attempt = { id: message.id, at: Date.now() };
+      if (entry.attempt?.id !== message.id || beforeWrite) entry.attempt = { id: message.id, at: Date.now() };
       const attempts = this.attempts.get(tabId) ?? new Map<string, number>();
       attempts.set(message.id, entry.attempt.at);
       this.attempts.set(tabId, attempts);
       const result = await this.deliver(entry.target, message, immediately && status.cliState === 'busy',
-        entry.target.provider === 'codex' ? entry.attempt.at : undefined);
+        entry.target.provider === 'codex' ? entry.attempt.at : undefined, entry.attempt.requireReadableReceipt);
       entry.messages = entry.messages.filter((item) => item.id !== message.id);
       entry.waiting = result?.completed ? undefined : { seq: status.eventSeq ?? 0, sawBusy: status.cliState === 'busy' };
     } catch (error) {
       // A partial terminal write cannot safely be retried automatically.
       entry.error = error instanceof InputDeliveryError ? error.code : 'sendFailed';
+      if (entry.attempt && (entry.error === 'deliveryUnconfirmed' || entry.error === 'sendFailed')) {
+        entry.attempt.requireReadableReceipt = true;
+      }
       entry.nextReceiptCheckAt = Date.now() + 5000;
     } finally {
       entry.sending = false;

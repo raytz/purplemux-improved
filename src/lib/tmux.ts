@@ -516,14 +516,20 @@ export const capturePaneContent = async (sessionName: string, options?: { escape
   }
 };
 
-export const getPaneCursorPosition = async (sessionName: string): Promise<{ x: number; y: number } | null> => {
+export const capturePaneInputSnapshot = async (sessionName: string) => {
+  const geometry = ['display-message', '-p', '-t', sessionName, '#{pane_id} #{cursor_x} #{cursor_y} #{pane_width} #{pane_height}'];
   try {
     const { stdout } = await execFile('tmux',
-      ['-L', TMUX_SOCKET, 'display-message', '-p', '-t', sessionName, '#{cursor_x}\t#{cursor_y}'],
+      ['-L', TMUX_SOCKET, ...geometry, ';', 'capture-pane', '-p', '-e', '-t', sessionName, ';', ...geometry],
       { timeout: CMD_TIMEOUT });
-    const values = stdout.trim().split('\t');
-    if (values.length !== 2 || values.some((value) => !/^\d+$/.test(value))) return null;
-    return { x: Number(values[0]), y: Number(values[1]) };
+    const rows = stdout.replace(/\n$/, '').split('\n');
+    const before = rows.shift();
+    if (!before || before !== rows.pop()) return null;
+    const match = /^%\d+ (\d+) (\d+) (\d+) (\d+)$/.exec(before);
+    if (!match) return null;
+    const [, x, y, width, height] = match.map(Number);
+    if (rows.length !== height || x >= width || y >= height) return null;
+    return { content: rows.join('\n'), cursor: { x, y, width } };
   } catch {
     return null;
   }

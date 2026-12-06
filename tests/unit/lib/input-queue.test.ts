@@ -23,7 +23,8 @@ describe('session input queue', () => {
     const attempts = queue.snapshot(target.tabId).attempts;
     await queue.flush(target.tabId, true);
     expect(queue.snapshot(target.tabId).attempts).toEqual(attempts);
-    expect(deliver.mock.calls[0]).toEqual(deliver.mock.calls[1]);
+    expect(deliver).toHaveBeenNthCalledWith(1, target, message('retry'), false, attempts[0].at, undefined);
+    expect(deliver).toHaveBeenNthCalledWith(2, target, message('retry'), false, attempts[0].at, true);
     exists = false;
     await queue.tick();
     expect(queue.snapshot(target.tabId).attempts).toEqual([]);
@@ -88,6 +89,18 @@ describe('session input queue', () => {
     await queue.tick();
     expect(queue.hasPendingInput(target.tabId)).toBe(false);
   });
+
+  it('checks the next message after cancellation of a proven pre-write failure', async () => {
+    const { queue, deliver } = setup('idle');
+    deliver.mockRejectedValueOnce(new InputDeliveryError('terminalNotReady'));
+    queue.enqueue(target, message('head'));
+    queue.enqueue(target, message('next'));
+    await queue.tick();
+    queue.remove(target.tabId, 'head');
+    await queue.tick();
+    expect(deliver).toHaveBeenCalledTimes(2);
+    expect(queue.snapshot(target.tabId)).toMatchObject({ error: null, messages: [] });
+  });
   it('sends a question answer immediately without consuming queued messages', async () => {
     const { queue, deliver } = setup();
     queue.enqueue(target, message('queued'));
@@ -136,14 +149,14 @@ describe('session input queue', () => {
     expect(deliver).not.toHaveBeenCalled();
     status.cliState = 'ready-for-review';
     await queue.tick();
-    expect(deliver).toHaveBeenCalledExactlyOnceWith(target, message('1'), false, expect.any(Number));
+    expect(deliver).toHaveBeenCalledExactlyOnceWith(target, message('1'), false, expect.any(Number), undefined);
     await queue.tick();
     expect(deliver).toHaveBeenCalledTimes(1);
     status.cliState = 'busy';
     await queue.tick();
     status.cliState = 'idle';
     await queue.tick();
-    expect(deliver).toHaveBeenLastCalledWith(target, message('2'), false, expect.any(Number));
+    expect(deliver).toHaveBeenLastCalledWith(target, message('2'), false, expect.any(Number), undefined);
   });
 
   it('can submit the next queued message immediately while busy without draining the rest', async () => {
@@ -151,7 +164,7 @@ describe('session input queue', () => {
     queue.enqueue(target, message('1'));
     queue.enqueue(target, message('2'));
     await queue.flush(target.tabId, true);
-    expect(deliver).toHaveBeenCalledExactlyOnceWith(target, message('1'), true, expect.any(Number));
+    expect(deliver).toHaveBeenCalledExactlyOnceWith(target, message('1'), true, expect.any(Number), undefined);
     expect(queue.snapshot(target.tabId).messages).toEqual([message('2')]);
   });
 

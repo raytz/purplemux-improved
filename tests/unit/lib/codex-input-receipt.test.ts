@@ -97,6 +97,15 @@ describe('Codex input receipt from real incremental JSONL', () => {
     await expect(check()).rejects.toThrow('sessionChanged');
   });
 
+  it('distinguishes unavailable session lookup and missing transcripts from a checked negative', async () => {
+    mocks.find.mockResolvedValueOnce(null).mockResolvedValueOnce({ sessionId: 'agent', jsonlPath: path.join(directory, 'missing') });
+    const check = createCodexInputReceipt(target, message, 2000);
+    expect(await check()).toMatchObject({ received: false, unavailable: true });
+    expect(await check()).toMatchObject({ received: false, unavailable: true });
+    await appendFile(file, event(2100, 'user_message', { message: 'new input' }));
+    expect(await check()).toEqual({ received: true, completed: false });
+  });
+
   it('waits for the first session binding and then rejects another identity', async () => {
     mocks.status.agentSessionId = null;
     const check = createCodexInputReceipt({ ...target, agentSessionId: null }, message, 2000);

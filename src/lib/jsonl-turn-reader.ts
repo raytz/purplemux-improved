@@ -7,12 +7,13 @@ export const readJsonlTurn = async (
   filePath: string,
   isUserMessage: (line: string) => boolean,
   beforeByte?: number,
+  allowMissing = true,
 ): Promise<{ content: string; startByteOffset: number; fileSize: number; readOffset: number }> => {
   let handle;
   try {
     handle = await fs.open(filePath, 'r');
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    if (!allowMissing || (err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
     return { content: '', startByteOffset: 0, fileSize: 0, readOffset: 0 };
   }
   try {

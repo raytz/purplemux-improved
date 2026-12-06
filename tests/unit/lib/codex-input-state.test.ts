@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { readCodexInputState } from '@/lib/codex-input-state';
 
 const screen = (composer: string) => `Previous output\n\n${composer}\n\n  GPT-6 · Full Access\n  ? for shortcuts\n`;
-const start = { x: 2, y: 2 };
+const start = { x: 2, y: 2, width: 80 };
+const border = '─'.repeat(80);
+const borderedScreen = (composer: string, lowerBorder = border) =>
+  `Previous output\n\x1b[38;2;128;128;128m${border}\n${composer}\n${lowerBorder}\n\x1b[39m  Context 20% used\n  ← for agents · ? for shortcuts\n\n`;
 
 describe('Codex input state before queued paste', () => {
   it('accepts an empty composer and dimmed random placeholders', () => {
@@ -11,15 +14,78 @@ describe('Codex input state before queued paste', () => {
     expect(readCodexInputState(screen('› \x1b[2;38;2;2;22;0mExplain this codebase\x1b[0m'), start)).toBe('empty');
   });
 
+  it('accepts a bordered composer with the cursor on its dimmed placeholder', () => {
+    const composer = '\x1b[1m\x1b[39m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m';
+    expect(readCodexInputState(borderedScreen(composer, `\x1b[38;2;128;128;128m${border}`), start)).toBe('empty');
+  });
+
+  it.each([
+    '› Ask Codex to do anything',
+    '› \x1b[2m[Image #1]\x1b[0m',
+    '› \x1b[2m[Pasted Content 1234 chars]\x1b[0m',
+    '› \x1b[2mAsk Codex to\n  do anything\x1b[0m',
+    '› \n',
+    '› \n\n  existing draft',
+    `› \n${border}\n  existing draft`,
+  ])('protects drafts in a bordered composer (case %#)', (composer) => {
+    expect(readCodexInputState(borderedScreen(composer), start)).toBe('occupied');
+  });
+
+  it.each(['incomplete frame', border.slice(1)])('requires a matching lower border (case %#)', (lowerBorder) => {
+    expect(readCodexInputState(borderedScreen('› ', lowerBorder), start)).toBe('unknown');
+  });
+
+  it('allows horizontal rules in legacy history and footers', () => {
+    for (const content of [
+      `out\n\n› \x1b[2mAsk Codex to do anything\x1b[0m\n\n${border}\n ? for shortcuts`,
+      `out\n${border}\n› \n\n ? for shortcuts`,
+    ]) expect(readCodexInputState(content, start)).toBe('empty');
+  });
+
+  it('requires positive footer and width evidence for framed input', () => {
+    expect(readCodexInputState(`${border}\n› \n${border}\n existing draft\n status\n`, { ...start, y: 1 })).not.toBe('empty');
+    expect(readCodexInputState(`${border}\n› \n${border}\n\n ? for shortcuts`, { ...start, y: 1 })).toBe('unknown');
+    expect(readCodexInputState(borderedScreen('› '), { ...start, width: 81 })).toBe('unknown');
+    expect(readCodexInputState(borderedScreen('› \n  draft', border.slice(1)), start)).toBe('occupied');
+    expect(readCodexInputState(borderedScreen('› \x1b[2muser draft\x1b[0m'), start)).toBe('occupied');
+    expect(readCodexInputState(borderedScreen('› ').trimEnd() + `\n${border.slice(1)}\n`, start)).toBe('empty');
+  });
+
+  it.each([
+    `${border}\n  ? for shortcuts`,
+    `\x1b[2m${border}\x1b[0m\n  Context 20% used`,
+  ])('rejects a second possible lower border around footer-like draft text (case %#)', (draft) => {
+    const content = `output\n${border}\n› \n${draft}\n${border}\n  Context 20% used\n  ? for shortcuts`;
+    expect(readCodexInputState(content, start)).toBe('occupied');
+  });
+
+  it('protects a competing lower border even at the end of the pane', () => {
+    expect(readCodexInputState(borderedScreen('› ').trimEnd() + `\n${border}\n`, start)).toBe('occupied');
+  });
+
+  it.each([
+    ['heavy', '━'.repeat(16), '› ', '━'.repeat(16), 2],
+    ['rounded', `╭${'─'.repeat(14)}╮`, `│ ›${' '.repeat(12)}│`, `╰${'─'.repeat(14)}╯`, 4],
+    ['title', '── 输入区 ──────', '› ', '─'.repeat(16), 2],
+    ['wrapped', '─'.repeat(16), '› \x1b[2mAsk Codex to\n  do anything\x1b[0m', '─'.repeat(16), 2],
+  ] as const)('accepts a full width %s composer', (_name, top, input, bottom, x) => {
+    expect(readCodexInputState(`${top}\n${input}\n${bottom}\n ? for shortcuts`, { x, y: 1, width: 16 })).toBe('empty');
+  });
+
+  it('does not interpret a cropped frame with a blank draft line as the legacy layout', () => {
+    expect(readCodexInputState(`› \n\n  draft\n${border}\n  status`, { x: 2, y: 0 })).toBe('unknown');
+  });
+
   it.each([
     '› 确定',
+    '› \x1b[2muser draft\x1b[0m',
     '› \x1b[38;2;2;22;0m确定\x1b[0m',
     '› \x1b[2mplaceholder\x1b[22m确定',
     '› \x1b[2m[Image #1]\x1b[0m',
     '› \x1b[2m[Pasted Content 1234 chars]\x1b[0m',
     '› \n  second line',
     '[Image #1]\n› ',
-  ])('rejects existing input even with the cursor moved to the start: %s', (composer) => {
+  ])('rejects existing input even with the cursor moved to the start (case %#)', (composer) => {
     const cursor = { ...start, y: composer.startsWith('[Image') ? 3 : 2 };
     expect(readCodexInputState(screen(composer), cursor)).toBe('occupied');
   });
@@ -42,7 +108,7 @@ describe('Codex input state before queued paste', () => {
     '› \n\n  \x1b[2m[Image #1]\x1b[0m',
     '› \n\n  ? for shortcuts',
     '› \n\n',
-  ])('rejects continuation rows before the footer: %s', (composer) => {
+  ])('rejects continuation rows before the footer (case %#)', (composer) => {
     expect(readCodexInputState(screen(composer) + '\n'.repeat(20), start)).toBe('occupied');
   });
 
@@ -52,8 +118,8 @@ describe('Codex input state before queued paste', () => {
     '  gpt-5.5 high · ~/repo',
     '  100% context left',
     '  ? for shortcuts',
-  ])('preserves empty composers with footer and trailing pane padding: %s', (footer) => {
-    expect(readCodexInputState(`› \x1b[2mAsk Codex\x1b[0m\n\n${footer}\n\n\n`, { x: 2, y: 0 })).toBe('empty');
+  ])('preserves empty composers with footer and trailing pane padding (case %#)', (footer) => {
+    expect(readCodexInputState(`› \x1b[2mAsk Codex to do anything\x1b[0m\n\n${footer}\n\n\n`, { x: 2, y: 0 })).toBe('empty');
   });
 
   it('does not infer readiness from missing snapshots or modal/disabled screens', () => {

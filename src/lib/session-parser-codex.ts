@@ -1254,7 +1254,7 @@ export class CodexParser {
       const raw = tryParseJson(line) as TRolloutItem | undefined;
       const timestamp = raw?.timestamp ? tsToMillis(raw.timestamp) : NaN;
       return Number.isFinite(timestamp) && timestamp < since;
-    });
+    }, undefined, false);
     const result = parseContentWithOffsets(page.content, page.startByteOffset, this.state);
     this.lastOffset = page.readOffset;
     return result.entries;
