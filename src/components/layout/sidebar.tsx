@@ -58,6 +58,7 @@ import useWorkspaceLayouts from '@/hooks/use-workspace-layouts';
 import useWebviewStore from '@/hooks/use-webview-store';
 import IconRenderer from '@/components/features/settings/icon-renderer';
 import SidebarRateLimits from '@/components/layout/sidebar-rate-limits';
+import SidebarNodes from '@/components/layout/sidebar-nodes';
 import isElectron from '@/hooks/use-is-electron';
 
 const MIN_WIDTH = 160;
@@ -527,6 +528,8 @@ const Sidebar = () => {
             </AlertDialog>
           </div>
         </div>
+
+        <SidebarNodes />
 
         <div className="shrink-0 px-3 pb-2 pt-3">
           <Tabs

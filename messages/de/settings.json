@@ -35,7 +35,8 @@
     "sidebarItems": "Seitenleiste",
     "agent": "Agent",
     "notification": "Benachrichtigung",
-    "system": "System"
+    "system": "System",
+    "remoteNodes": "Remote-Knoten"
   },
   "browserStorage": {
     "title": "Browser-Speicher der Website",

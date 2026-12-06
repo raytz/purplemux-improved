@@ -1,6 +1,8 @@
 import { isSafeEditorTarget, isWebEditorUrl } from '@/lib/editor-url';
+import useRemoteNodeStore from '@/hooks/use-remote-node-store';
 
 export const openEditorTarget = (target: string): void => {
+  if (useRemoteNodeStore.getState().activeNodeId) return;
   if (!isSafeEditorTarget(target)) return;
   if (isWebEditorUrl(target)) {
     window.open(target, '_blank', 'noopener,noreferrer');

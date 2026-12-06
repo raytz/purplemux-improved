@@ -47,6 +47,7 @@ import MobileWorkspaceGroupHeader from '@/components/features/mobile/mobile-work
 import RenameGroupDialog from '@/components/features/workspace/rename-group-dialog';
 import MobileWorkspaceActions from '@/components/features/mobile/mobile-workspace-actions';
 import WorkspaceTreeGuides, { WORKSPACE_TREE_INDENT } from '@/components/features/workspace/workspace-tree-guides';
+import SidebarNodes from '@/components/layout/sidebar-nodes';
 import { getVisuallyOrderedWorkspaces, getWorkspaceTreePosition } from '@/lib/workspace-order';
 import useWorkspaceExpansion from '@/hooks/use-workspace-expansion';
 import useTouchDrag from '@/hooks/use-touch-drag';
@@ -367,6 +368,7 @@ const MobileNavigationSheet = ({
             <X size={20} />
           </Button>
         </SheetHeader>
+        <SidebarNodes mobile />
         <Tabs
           value={mobileTab}
           onValueChange={handleMobileTabChange}

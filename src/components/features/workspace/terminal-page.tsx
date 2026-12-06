@@ -18,6 +18,7 @@ import useHeaderSpace from '@/hooks/use-header-space';
 import isElectron from '@/hooks/use-is-electron';
 import GitSidePanel from '@/components/features/workspace/git-side-panel';
 import useSidebarActions from '@/hooks/use-sidebar-actions';
+import { usePendingWorkspace } from '@/hooks/use-pending-workspace';
 import type { TGitAskProvider } from '@/hooks/use-config-store';
 
 const DEFAULT_GIT_PANEL_SIZE = 36;
@@ -202,6 +203,8 @@ const TerminalPage = () => {
     useSidebarActions.getState().register(handleSelectWorkspace);
     return () => useSidebarActions.getState().unregister();
   }, [handleSelectWorkspace]);
+
+  usePendingWorkspace();
 
   useKeyboardShortcuts({ layout });
 

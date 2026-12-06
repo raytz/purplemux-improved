@@ -3,7 +3,7 @@ export const MESSAGE_NAMESPACES = [
   'workspace', 'login', 'onboarding', 'settings', 'stats',
   'reset', 'reports', 'timeline',
   'notification', 'session', 'messageHistory', 'webBrowser',
-  'mobile', 'toolsRequired', 'diff', 'shortcuts',
+  'mobile', 'toolsRequired', 'diff', 'shortcuts', 'remoteNodes',
 ] as const;
 
 export type TMessageNamespace = (typeof MESSAGE_NAMESPACES)[number];

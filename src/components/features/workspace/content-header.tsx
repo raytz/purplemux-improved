@@ -20,6 +20,7 @@ import NotificationCenter from '@/components/features/workspace/notification-cen
 import { buildEditorUrl, isSafeEditorTarget, canOpenEditorTarget } from '@/lib/editor-url';
 import { openEditorTarget } from '@/lib/open-editor';
 import { EditorIcon } from '@/components/icons/editor-icons';
+import { useIsRemoteMode } from '@/hooks/use-remote-node-store';
 import useGitStatusStore, {
   formatGitStatusSummary,
   getGitStatusIndicators,
@@ -126,6 +127,7 @@ const ContentHeader = ({
 
   const editorUrl = useConfigStore((state) => state.editorUrl);
   const editorPreset = useConfigStore((state) => state.editorPreset);
+  const isRemote = useIsRemoteMode();
 
   const editorTarget = useMemo(
     () => buildEditorUrl(editorPreset, editorUrl, activeTabCwd || activeTab?.cwd || '/'),
@@ -155,7 +157,7 @@ const ContentHeader = ({
           className="flex shrink-0 items-center gap-1"
           {...(isElectron ? { style: { WebkitAppRegion: 'no-drag' } as React.CSSProperties } : {})}
         >
-          {editorPreset !== 'off' && (
+          {editorPreset !== 'off' && !isRemote && (
           <Tooltip>
             <TooltipTrigger
               className={cn(
@@ -187,7 +189,7 @@ const ContentHeader = ({
           </Tooltip>
           )}
 
-          {editorPreset !== 'off' && <div className="h-5 w-px bg-border" />}
+          {editorPreset !== 'off' && !isRemote && <div className="h-5 w-px bg-border" />}
 
           <div className="relative">
             <Tooltip>

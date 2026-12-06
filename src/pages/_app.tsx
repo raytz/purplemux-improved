@@ -37,6 +37,7 @@ import useConfigStore from "@/hooks/use-config-store";
 import { setMessages } from "@/lib/i18n";
 import { loadClientMessages } from "@/lib/load-client-messages";
 import AppErrorBoundary, { getRecoveryLabels } from "@/components/layout/app-error-boundary";
+import RemoteNodeStoreSync from "@/components/features/remote-nodes/remote-node-store-sync";
 
 export type TNextPageWithLayout<P = object, IP = P> = NextPage<P, IP> & {
   getLayout?: (page: ReactElement) => ReactNode;
@@ -223,6 +224,7 @@ export default function App({ Component, pageProps }: TAppPropsWithLayout) {
           </Head>
           <main className="font-sans antialiased">
             <ElectronTitlebar isElectron={!!pageProps.isElectron} />
+            <RemoteNodeStoreSync />
             {getLayout(<Component {...pageProps} />)}
             <ConfigThemeSync />
             <TerminalThemeSync />

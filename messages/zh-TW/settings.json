@@ -35,7 +35,8 @@
     "sidebarItems": "側邊欄",
     "agent": "代理",
     "notification": "通知",
-    "system": "系統"
+    "system": "系統",
+    "remoteNodes": "遠端節點"
   },
   "browserStorage": {
     "title": "瀏覽器網站儲存空間",

@@ -35,7 +35,8 @@
     "sidebarItems": "サイドバー",
     "agent": "エージェント",
     "notification": "通知",
-    "system": "システム"
+    "system": "システム",
+    "remoteNodes": "リモートノード"
   },
   "browserStorage": {
     "title": "ブラウザーのサイトデータ",

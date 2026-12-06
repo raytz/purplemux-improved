@@ -35,7 +35,8 @@
     "sidebarItems": "Sidebar",
     "agent": "Agent",
     "notification": "Notification",
-    "system": "System"
+    "system": "System",
+    "remoteNodes": "Remote nodes"
   },
   "browserStorage": {
     "title": "Browser site storage",

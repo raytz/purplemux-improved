@@ -35,7 +35,8 @@
     "sidebarItems": "Kenar Çubuğu",
     "agent": "Ajan",
     "notification": "Bildirim",
-    "system": "Sistem"
+    "system": "Sistem",
+    "remoteNodes": "Uzak düğümler"
   },
   "browserStorage": {
     "title": "Tarayıcı site depolaması",

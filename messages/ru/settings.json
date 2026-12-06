@@ -35,7 +35,8 @@
     "sidebarItems": "Боковая панель",
     "agent": "Агент",
     "notification": "Уведомления",
-    "system": "Система"
+    "system": "Система",
+    "remoteNodes": "Удалённые узлы"
   },
   "browserStorage": {
     "title": "Данные сайта в браузере",

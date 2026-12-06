@@ -18,6 +18,7 @@ import SystemResources from '@/components/layout/system-resources';
 import NotificationCenter from '@/components/features/workspace/notification-center';
 import { useNotificationCount } from '@/components/features/workspace/notification-sheet';
 import EditWorkspaceDialog from '@/components/features/workspace/edit-workspace-dialog';
+import RemoteNodeBadge from '@/components/layout/remote-node-badge';
 
 interface IAppHeaderProps {
   onMenuOpen?: () => void;
@@ -69,6 +70,7 @@ const AppHeader = ({ onMenuOpen, workspaceId, workspaceName }: IAppHeaderProps) 
             )}
           </>
         )}
+        <RemoteNodeBadge />
       </div>
 
       <TooltipProvider>

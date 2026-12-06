@@ -9,6 +9,7 @@ import useSync from '@/hooks/use-sync';
 import useGlobalShortcuts from '@/hooks/use-global-shortcuts';
 import useWebviewStore from '@/hooks/use-webview-store';
 import AppUpdateSettings from '@/components/features/settings/app-update-settings';
+import { useIsRemoteMode } from '@/hooks/use-remote-node-store';
 
 const WebviewLayer = dynamic(() => import('@/components/layout/webview-layer'), { ssr: false });
 
@@ -31,6 +32,7 @@ const PageContent = ({ children }: { children: ReactNode }) => {
 const PageShell = ({ children }: IPageShellProps) => {
   useSync();
   useGlobalShortcuts();
+  const isRemote = useIsRemoteMode();
 
   useLayoutEffect(() => {
     document.documentElement.classList.add('app-viewport-active');
@@ -45,7 +47,7 @@ const PageShell = ({ children }: IPageShellProps) => {
     return (
       <div className="flex h-dvh w-full flex-col overflow-hidden bg-background" style={viewportStyle}>
         <MobileLayout>
-          <AppUpdateSettings compact />
+          {!isRemote && <AppUpdateSettings compact />}
           {children}
         </MobileLayout>
       </div>
@@ -56,9 +58,9 @@ const PageShell = ({ children }: IPageShellProps) => {
     <div className="flex h-dvh w-full overflow-hidden bg-background max-md:hidden" style={viewportStyle}>
       <Sidebar />
       <div className="relative flex min-w-0 flex-1 flex-col">
-        <AppUpdateSettings compact />
+        {!isRemote && <AppUpdateSettings compact />}
         <PageContent>{children}</PageContent>
-        <WebviewLayer />
+        {!isRemote && <WebviewLayer />}
       </div>
     </div>
   );
