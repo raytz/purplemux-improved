@@ -48,7 +48,19 @@ describe('Codex input state before queued paste', () => {
     expect(readCodexInputState(borderedScreen('› '), { ...start, width: 81 })).toBe('unknown');
     expect(readCodexInputState(borderedScreen('› \n  draft', border.slice(1)), start)).toBe('occupied');
     expect(readCodexInputState(borderedScreen('› \x1b[2muser draft\x1b[0m'), start)).toBe('occupied');
-    expect(readCodexInputState(borderedScreen('› ').trimEnd() + `\n${border}\n`, start)).toBe('empty');
+    expect(readCodexInputState(borderedScreen('› ').trimEnd() + `\n${border.slice(1)}\n`, start)).toBe('empty');
+  });
+
+  it.each([
+    `${border}\n  ? for shortcuts`,
+    `\x1b[2m${border}\x1b[0m\n  Context 20% used`,
+  ])('rejects a second possible lower border around footer-like draft text (case %#)', (draft) => {
+    const content = `output\n${border}\n› \n${draft}\n${border}\n  Context 20% used\n  ? for shortcuts`;
+    expect(readCodexInputState(content, start)).toBe('occupied');
+  });
+
+  it('protects a competing lower border even at the end of the pane', () => {
+    expect(readCodexInputState(borderedScreen('› ').trimEnd() + `\n${border}\n`, start)).toBe('occupied');
   });
 
   it.each([

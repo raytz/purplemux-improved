@@ -133,3 +133,14 @@
 | `pnpm exec tsc --noEmit`、`pnpm exec tsc --noEmit --incremental false` | Node v24.14.1、pnpm 12.11.2，均退出 0。首次检查与临时基线目录的依赖整理重叠，出现缺包等类型错误，退出 2。对工作树执行 `pnpm install --offline --frozen-lockfile --ignore-scripts` 恢复依赖后复查；这个环境没有复现评审报告的 5 个类型错误，未修改其他组件的类型声明。 |
 | 改动 TypeScript 文件 ESLint、`git diff --check` | 均退出 0。ESLint 命令输出 Browserslist 数据更新时间提示。 |
 | 最终工作树 `pnpm build` | 退出 0。Next 完成类型检查、编译和 24 个静态页生成；post-build 和 tsup 完成，生成 `dist/server.js`。 |
+
+## PR #108 多个候选下沿
+
+2026-12-06 核对[评审意见](https://github.com/stirp/purplemux-improved/pull/108#discussion_r4813646419)，本地 HEAD 与评审提交均为 `81a1fea1`。原逻辑先接受含分隔线的页脚，导致草稿里的整宽横线、`? for shortcuts` 及真实下沿能一起通过空框检查。
+
+验收 15 在 `readFramedInput` 的页脚检查前验证下沿唯一性。若快照中再次出现与已校验下沿完全一致的行，则返回 `occupied`。比较沿用去除 ANSI 样式后的文本与原行位置，宽度或形状不同的分隔线仍由原页脚规则识别。
+
+- 在修改实现前运行检测器与队列服务端测试，60 项通过、4 个新增用例失败。原始快照返回 `empty`，队列实际调用了模拟粘贴。
+- 只读采集 `IT-infrastructure` 标签页，正常空框在 343 列、光标 `(2, 24)` 时仍返回 `empty`。未向用户会话注入消息。
+- 修复后重新执行上一节列出的 10 个 Vitest 文件（启用真实 tmux 和 fish），213 项全部通过。新增服务端用例覆盖自动投递与显式重试，断言队首消息保留、粘贴及 Enter 均为 0 次。原生输入组件用例输出既有的图片 `src=""` 警告。
+- `pnpm exec tsc --noEmit --incremental false`、三个改动 TypeScript 文件的 ESLint、`git diff --check` 和 `pnpm build` 均退出 0。生产构建生成 24 个静态页面及 `dist/server.js`。

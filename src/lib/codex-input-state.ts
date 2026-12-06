@@ -52,6 +52,7 @@ const readFramedInput = (
     || (frameCorners[upper[0]] ?? top[1]) !== bottom[0]
     || (frameCorners[upper.at(-1)!] ?? top[1]) !== bottom.at(-1)) return 'unknown';
   const footer = lines.slice(bottomRow + 1);
+  if (footer.includes(bottom)) return 'occupied';
   if (hasCodexFooter(footer)) return 'empty';
   return footer.some((line) => lowerRule.test(line)) ? 'occupied' : 'unknown';
 };

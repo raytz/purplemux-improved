@@ -95,6 +95,21 @@ describe('queued terminal input delivery', () => {
     expect(queue.snapshot('tab').messages).toHaveLength(0);
   });
 
+  it('preserves a draft mimicking a footer on automatic and explicit submission', async () => {
+    const border = '─'.repeat(80);
+    mocks.status = { cliState: 'idle', workspaceId: 'ws', agentProviderId: 'codex' };
+    mocks.cursor.mockResolvedValue({ x: 2, y: 2, width: 80 });
+    mocks.capture.mockResolvedValue(`output\n${border}\n› \n${border}\n  ? for shortcuts\n${border}\n  Context 20% used\n  ? for shortcuts`);
+    const queue = getInputQueue();
+    const message = { id: 'first', text: 'message', attachments: [] };
+    queue.enqueue({ tabId: 'tab', workspaceId: 'ws', sessionName: 'session', provider: 'codex' }, message);
+    await vi.advanceTimersByTimeAsync(12_000);
+    await queue.flush('tab', true);
+    expect(mocks.paste).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(queue.snapshot('tab')).toMatchObject({ error: 'terminalHasDraft', messages: [message] });
+  });
+
   it('retains input if the composer cursor cannot be read', async () => {
     mocks.status = { cliState: 'idle', workspaceId: 'ws', agentProviderId: 'codex' };
     mocks.cursor.mockResolvedValue(null);
