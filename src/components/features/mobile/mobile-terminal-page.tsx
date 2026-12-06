@@ -22,6 +22,7 @@ import useConfigStore, { type TGitAskProvider } from '@/hooks/use-config-store';
 import useMobileLayoutActions from '@/hooks/use-mobile-layout-actions';
 import { useAgentInstallCheck } from '@/hooks/use-agent-install-check';
 import { buildClaudeLaunchCommand } from '@/lib/providers/claude/client';
+import { usePendingWorkspace } from '@/hooks/use-pending-workspace';
 import { fetchCodexLaunchCommand } from '@/lib/providers/codex/client';
 
 const MobileTerminalPage = () => {
@@ -109,6 +110,8 @@ const MobileTerminalPage = () => {
     });
     return () => useMobileLayoutActions.getState().unregister();
   }, [handleSelectWorkspace]);
+
+  usePendingWorkspace();
 
   const [newTabDialogOpen, setNewTabDialogOpen] = useState(false);
   const [claudeCliState, setClaudeCliState] = useState<TCliState>('inactive');

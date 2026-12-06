@@ -10,6 +10,7 @@ vi.mock('next/router', () => ({ useRouter: () => ({ pathname: '/' }) }));
 vi.mock('next/dynamic', () => ({ default: () => () => null }));
 vi.mock('@/hooks/use-sidebar-items', () => ({ default: () => ({ items: [] }) }));
 vi.mock('@/components/layout/sidebar-rate-limits', () => ({ default: () => null }));
+vi.mock('@/components/layout/sidebar-nodes', () => ({ default: () => null }));
 vi.mock('@/components/features/workspace/settings-dialog', () => ({ default: () => null }));
 vi.mock('@/components/layout/app-header', () => ({
   default: ({ onMenuOpen }: { onMenuOpen: () => void }) => createElement('button', { onClick: onMenuOpen }, 'Open navigation'),

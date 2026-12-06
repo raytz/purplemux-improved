@@ -1,0 +1,125 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  readFile: vi.fn(),
+  writeFile: vi.fn(),
+  rename: vi.fn(),
+  chmod: vi.fn(),
+  mkdir: vi.fn(),
+  copyFile: vi.fn(),
+  unlink: vi.fn(),
+}));
+
+vi.mock('fs/promises', () => ({
+  default: {
+    readFile: mocks.readFile,
+    writeFile: mocks.writeFile,
+    rename: mocks.rename,
+    chmod: mocks.chmod,
+    mkdir: mocks.mkdir,
+    copyFile: mocks.copyFile,
+    unlink: mocks.unlink,
+  },
+}));
+
+vi.mock('@/lib/logger', () => ({
+  createLogger: () => ({ warn: vi.fn(), info: vi.fn(), debug: vi.fn(), error: vi.fn() }),
+}));
+
+import {
+  createRemoteNode,
+  deleteRemoteNode,
+  getRemoteNode,
+  listRemoteNodes,
+  RemoteNodeValidationError,
+  updateRemoteNode,
+} from '@/lib/remote-nodes';
+
+const resetCache = () => {
+  const state = globalThis as unknown as Record<string, unknown>;
+  delete state.__ptRemoteNodes;
+};
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  resetCache();
+  mocks.readFile.mockRejectedValue(Object.assign(new Error('missing'), { code: 'ENOENT' }));
+  mocks.writeFile.mockResolvedValue(undefined);
+  mocks.rename.mockResolvedValue(undefined);
+  mocks.chmod.mockResolvedValue(undefined);
+  mocks.mkdir.mockResolvedValue(undefined);
+  mocks.copyFile.mockResolvedValue(undefined);
+  mocks.unlink.mockResolvedValue(undefined);
+});
+
+describe('remote node registry', () => {
+  it('creates a node and stores it with owner-only permissions', async () => {
+    const node = await createRemoteNode({ name: 'Home', baseUrl: 'https://home.ts.net:8022/', token: ' tok ' });
+
+    expect(node.name).toBe('Home');
+    expect(node.baseUrl).toBe('https://home.ts.net:8022');
+    expect(node.token).toBe('tok');
+    expect(node.id).toMatch(/^node_[A-Za-z0-9_-]{8,32}$/);
+
+    expect(mocks.writeFile).toHaveBeenCalledTimes(1);
+    const [, content, options] = mocks.writeFile.mock.calls[0];
+    expect(options).toMatchObject({ mode: 0o600 });
+    expect(content).toContain('"token": "tok"');
+    expect(mocks.chmod).toHaveBeenCalledWith(expect.stringContaining('remote-nodes.json'), 0o600);
+  });
+
+  it('rejects invalid input with a dedicated error code', async () => {
+    await expect(createRemoteNode({ name: '', baseUrl: 'https://a.test', token: 'x' }))
+      .rejects.toMatchObject({ code: 'NODE_INVALID_NAME' });
+    await expect(createRemoteNode({ name: 'a', baseUrl: 'ftp://a.test', token: 'x' }))
+      .rejects.toMatchObject({ code: 'NODE_INVALID_URL' });
+    await expect(createRemoteNode({ name: 'a', baseUrl: 'https://a.test', token: '  ' }))
+      .rejects.toMatchObject({ code: 'NODE_INVALID_TOKEN' });
+    expect(mocks.writeFile).not.toHaveBeenCalled();
+  });
+
+  it('keeps the existing token when the update omits it', async () => {
+    const node = await createRemoteNode({ name: 'Home', baseUrl: 'https://home.ts.net', token: 'first' });
+    const updated = await updateRemoteNode(node.id, { name: 'Home 2', token: '' });
+
+    expect(updated.name).toBe('Home 2');
+    expect(updated.token).toBe('first');
+    expect(await getRemoteNode(node.id)).toMatchObject({ token: 'first' });
+  });
+
+  it('rejects updates for unknown nodes', async () => {
+    await expect(updateRemoteNode('node_missing0000', { name: 'x' }))
+      .rejects.toMatchObject({ code: 'NODE_NOT_FOUND' });
+  });
+
+  it('deletes nodes and reports unknown ids', async () => {
+    const node = await createRemoteNode({ name: 'Home', baseUrl: 'https://home.ts.net', token: 'tok' });
+    expect(await deleteRemoteNode(node.id)).toBe(true);
+    expect(await deleteRemoteNode(node.id)).toBe(false);
+    expect(await listRemoteNodes()).toEqual([]);
+  });
+
+  it('starts empty and preserves a backup when the stored file is corrupted', async () => {
+    mocks.readFile.mockResolvedValue('{not json');
+    expect(await listRemoteNodes()).toEqual([]);
+    expect(mocks.copyFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops stored entries that fail validation', async () => {
+    mocks.readFile.mockResolvedValue(JSON.stringify({
+      version: 1,
+      nodes: [
+        { id: 'node_valid12345', name: 'ok', baseUrl: 'https://ok.test', token: 'tok' },
+        { id: 'bad id', name: 'bad', baseUrl: 'https://bad.test', token: 'tok' },
+      ],
+    }));
+    const nodes = await listRemoteNodes();
+    expect(nodes).toHaveLength(1);
+    expect(nodes[0].id).toBe('node_valid12345');
+  });
+
+  it('surfaces validation errors as RemoteNodeValidationError', async () => {
+    const error = await createRemoteNode({ name: '', baseUrl: 'https://a.test', token: 'x' }).catch((e) => e);
+    expect(error).toBeInstanceOf(RemoteNodeValidationError);
+  });
+});

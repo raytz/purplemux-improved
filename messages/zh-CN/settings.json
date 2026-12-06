@@ -35,7 +35,8 @@
     "sidebarItems": "侧边栏",
     "agent": "智能体",
     "notification": "通知",
-    "system": "系统"
+    "system": "系统",
+    "remoteNodes": "远程节点"
   },
   "browserStorage": {
     "title": "浏览器站点存储",

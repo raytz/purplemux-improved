@@ -9,6 +9,7 @@ import { DiffView, DiffModeEnum, getLang } from '@git-diff-view/react';
 import { parseMultiFileDiff, getDisplayName, buildFileDiffString, type IGitDiffFile } from '@/lib/parse-git-diff';
 import useConfigStore from '@/hooks/use-config-store';
 import useIsMobile from '@/hooks/use-is-mobile';
+import { useIsRemoteMode } from '@/hooks/use-remote-node-store';
 
 type TViewMode = 'split' | 'unified';
 
@@ -142,6 +143,7 @@ const FileDiffCard = ({
 }: IFileDiffCardProps) => {
   const t = useTranslations('terminal');
   const preset = useConfigStore((state) => state.editorPreset);
+  const isRemote = useIsRemoteMode();
   const editorTarget = useEditorFile(repoRoot && !file.isDeleted
     ? { path: repoRoot.replace(/\/$/, '') + '/' + file.newName } : null);
   const renderable = !file.isBinary && file.hunks.length > 0;
@@ -214,7 +216,7 @@ const FileDiffCard = ({
             {file.deletions > 0 && <span className="text-ui-red">-{file.deletions}</span>}
           </span>
         </button>
-        {editorTarget && (
+        {editorTarget && !isRemote && (
           <button
             type="button"
             className="shrink-0 p-2 text-muted-foreground hover:text-foreground"

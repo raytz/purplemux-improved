@@ -35,7 +35,8 @@
     "sidebarItems": "사이드바",
     "agent": "에이전트",
     "notification": "알림",
-    "system": "시스템"
+    "system": "시스템",
+    "remoteNodes": "원격 노드"
   },
   "browserStorage": {
     "title": "브라우저 사이트 저장소",

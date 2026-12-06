@@ -29,6 +29,7 @@ File permissions are `0600` for anything containing a secret (config, tokens, la
 ├── vapid-keys.json          # Web Push VAPID keypair (generated)
 ├── push-subscriptions.json  # Web Push endpoint subscriptions
 ├── cli-token                # CLI auth token (generated)
+├── remote-nodes.json        # registered remote purplemux instances (0600)
 ├── browser-bridge/          # Linux desktop IPC directory (0700, runtime only)
 │   └── control.sock         # browser control socket (0600)
 ├── port                     # current server port (hook scripts read it)
@@ -151,6 +152,29 @@ Shared handshake between the server and any CLI/hook that needs to reach it:
 - `cli-token` — 32-byte hex token (`randomBytes(32)`), compared with `timingSafeEqual` in `cli-token.ts`. Read by `bin/cli.js` and all hook scripts via the `x-pmux-token` header.
 - `port` — plain-text current port, written by `ensureHookSettings(port)` at startup.
 
+### `remote-nodes.json` — `src/lib/remote-nodes.ts`
+
+Remote purplemux instances registered in this instance (the "A" side of the chaining feature). Written atomically with mode `0600`; a corrupt file is copied to `remote-nodes.json.bak` and the registry starts empty.
+
+```jsonc
+{
+  "version": 1,
+  "nodes": [
+    {
+      "id": "node_XXXXXXXXXXXX",
+      "name": "Home server",
+      "baseUrl": "https://home.ts.net:8022",
+      "token": "<B 的 cli-token>",
+      "createdAt": "2026-12-05T00:00:00.000Z",
+      "updatedAt": "2026-12-05T00:00:00.000Z"
+    }
+  ],
+  "updatedAt": "2026-12-05T00:00:00.000Z"
+}
+```
+
+The `token` is B's `~/.purplemux/cli-token`. It stays on the server: API responses only expose `hasToken`. See [REMOTE-NODES.md](./REMOTE-NODES.md).
+
 ### `pmux.lock` — `src/lib/lock.ts`
 
 Single-instance guard. Contains `{pid, port, startedAt}`. On startup:
@@ -234,6 +258,7 @@ All files here are regeneratable — deleting them just triggers a recompute on 
 | A single workspace's layout | `workspaces/{wsId}/layout.json` (it will be recreated as a default pane) |
 | Usage statistics | `stats/` |
 | Push subscriptions | `push-subscriptions.json` |
+| Registered remote nodes | `remote-nodes.json` |
 | Stuck "already running" | `pmux.lock` (only if no purplemux process is alive) |
 
 `hooks.json`, `status-hook.sh`, `statusline.sh`, `port`, `cli-token`, `vapid-keys.json` are auto-regenerated on the next startup.

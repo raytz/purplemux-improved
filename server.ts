@@ -6,7 +6,11 @@ import { createConnection } from 'net';
 import path from 'path';
 import next from 'next';
 import { WebSocketServer } from 'ws';
-import { verifySessionToken, SESSION_COOKIE, extractCookie } from './src/lib/auth';
+import { verifyRequestSession, extractCookie } from './src/lib/auth';
+import { verifyTokenValue } from './src/lib/cli-token';
+import { NODE_COOKIE, isRemoteProxyPath, isRemoteProxyWsPath, type IRemoteNode } from './src/lib/remote-node-protocol';
+import { getRemoteNode } from './src/lib/remote-nodes';
+import { proxyRemoteHttp, proxyRemoteWebSocket } from './src/lib/remote-node-proxy';
 import { handleConnection, gracefulShutdown } from './src/lib/terminal-server';
 import { handleInstallConnection, gracefulInstallShutdown } from './src/lib/install-server';
 import { handleTimelineConnection, gracefulTimelineShutdown } from './src/lib/timeline-server';
@@ -39,10 +43,39 @@ const log = createLogger('server');
 const dev = process.env.NODE_ENV !== 'production';
 installProcessFatalObserver();
 
-const verifyWebSocketAuth = async (request: IncomingMessage): Promise<boolean> => {
-  const value = extractCookie(request.headers.cookie ?? '', SESSION_COOKIE);
-  if (!value) return false;
-  return !!(await verifySessionToken(value));
+const verifyRequestAuth = async (request: IncomingMessage): Promise<boolean> => {
+  const cliToken = request.headers['x-pmux-token'];
+  if (typeof cliToken === 'string' && verifyTokenValue(cliToken)) return true;
+  return verifyRequestSession(request.headers.cookie);
+};
+
+const resolveRemoteNode = async (request: IncomingMessage): Promise<IRemoteNode | null> => {
+  const nodeId = extractCookie(request.headers.cookie ?? '', NODE_COOKIE);
+  if (!nodeId) return null;
+  return getRemoteNode(nodeId);
+};
+
+const rejectUnauthorized = (res: ServerResponse) => {
+  res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify({ error: 'Unauthorized', code: 'UNAUTHORIZED' }));
+};
+
+const tryRemoteHttpProxy = async (
+  req: IncomingMessage,
+  res: ServerResponse,
+  port: number,
+): Promise<boolean> => {
+  if (!req.url?.startsWith('/api/')) return false;
+  const pathname = new URL(req.url, `http://localhost:${port}`).pathname;
+  if (!isRemoteProxyPath(pathname)) return false;
+  const node = await resolveRemoteNode(req);
+  if (!node) return false;
+  if (!(await verifyRequestAuth(req))) {
+    rejectUnauthorized(res);
+    return true;
+  }
+  proxyRemoteHttp(req, res, node);
+  return true;
 };
 
 const WS_PATHS = new Set(['/api/terminal', '/api/timeline', '/api/sync', '/api/status', '/api/install']);
@@ -290,11 +323,12 @@ const startDev = async (port: number, appDir: string, bindHost: string): Promise
   await app.prepare();
 
   const upgrade = app.getUpgradeHandler();
-  const server = createServer(createDevRequestHandler((req, res) => {
+  const server = createServer(createDevRequestHandler(async (req, res) => {
     if (!isRequestAllowed(req.socket.remoteAddress)) {
       rejectRequest(res);
       return;
     }
+    if (await tryRemoteHttpProxy(req, res, port)) return;
     return handle(req, res);
   }, (err) => log.error({ err }, 'Development HTTP request failed')));
 
@@ -318,10 +352,16 @@ const startDev = async (port: number, appDir: string, bindHost: string): Promise
       return;
     }
 
-    const authenticated = await verifyWebSocketAuth(request);
+    const authenticated = await verifyRequestAuth(request);
     if (!authenticated) {
       socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
       socket.destroy();
+      return;
+    }
+
+    const remoteNode = isRemoteProxyWsPath(pathname) ? await resolveRemoteNode(request) : null;
+    if (remoteNode) {
+      proxyRemoteWebSocket(request, socket, head, remoteNode);
       return;
     }
 
@@ -366,12 +406,24 @@ const startProd = async (port: number, appDir: string, bindHost: string): Promis
 
   await waitForPort(internalPort);
 
-  const server = createServer((req, res) => {
-    if (!isRequestAllowed(req.socket.remoteAddress)) {
-      rejectRequest(res);
-      return;
+  const server = createServer(async (req, res) => {
+    try {
+      if (!isRequestAllowed(req.socket.remoteAddress)) {
+        rejectRequest(res);
+        return;
+      }
+      if (await tryRemoteHttpProxy(req, res, port)) return;
+      proxyRequest(req, res, internalPort);
+    } catch (error) {
+      log.error({ err: error }, 'Production HTTP request failed');
+      if (res.destroyed || res.writableEnded) return;
+      if (res.headersSent) {
+        res.destroy();
+        return;
+      }
+      res.writeHead(500, { 'Content-Type': 'text/plain' });
+      res.end('Internal Server Error');
     }
-    proxyRequest(req, res, internalPort);
   });
 
   const wsServers = createWsServers();
@@ -389,10 +441,16 @@ const startProd = async (port: number, appDir: string, bindHost: string): Promis
       return;
     }
 
-    const authenticated = await verifyWebSocketAuth(request);
+    const authenticated = await verifyRequestAuth(request);
     if (!authenticated) {
       socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
       socket.destroy();
+      return;
+    }
+
+    const remoteNode = isRemoteProxyWsPath(pathname) ? await resolveRemoteNode(request) : null;
+    if (remoteNode) {
+      proxyRemoteWebSocket(request, socket, head, remoteNode);
       return;
     }
 

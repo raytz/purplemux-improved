@@ -1,0 +1,209 @@
+# 接口与代理契约
+
+## 数据文件
+
+`~/.purplemux/remote-nodes.json`（`0600`，原子写入）：
+
+```json
+{
+  "version": 1,
+  "nodes": [
+    {
+      "id": "node_home",
+      "name": "Home server",
+      "baseUrl": "https://home.tailnet.ts.net:8022",
+      "token": "<B 的 cli-token>",
+      "createdAt": "2026-12-05T00:00:00.000Z",
+      "updatedAt": "2026-12-05T00:00:00.000Z"
+    }
+  ],
+  "updatedAt": "2026-12-05T00:00:00.000Z"
+}
+```
+
+- `id`：`node_` + `nanoid`，`^node_[A-Za-z0-9_-]{8,32}$`。
+- `baseUrl`：规范化为 origin，无尾斜杠、无子路径、无查询串/片段。
+- `token`：去除首尾空白；1–512 字符；禁止换行与控制字符。
+- 节点数上限 32。
+- 读取失败或文件损坏时按空列表处理并记录告警，不覆盖原文件；成功写入前先写临时文件再 `rename`。
+- 全局锁与缓存使用 `globalThis.__ptRemoteNodesLock` / `__ptRemoteNodes`，确保自定义服务器与 Next API 路由共享同一份状态（见 `CLAUDE.md` 第 18 条）。
+
+公开投影（任何返回给浏览器的节点对象）：
+
+```ts
+interface IRemoteNodePublic {
+  id: string;
+  name: string;
+  baseUrl: string;
+  hasToken: true;
+  createdAt: string;
+  updatedAt: string;
+}
+```
+
+不得包含 `token`。编辑时 token 字段可选；空字符串表示保持原值。
+
+## 本机节点接口
+
+| 方法 | 路径 | 请求 | 响应 | 说明 |
+| --- | --- | --- | --- | --- |
+| GET | `/api/nodes` | — | `{ nodes: IRemoteNodePublic[] }` | 列表；不返回 token |
+| POST | `/api/nodes` | `{ name, baseUrl, token }` | `{ node: IRemoteNodePublic }` | 新增 |
+| PATCH | `/api/nodes/[nodeId]` | `{ name?, baseUrl?, token? }` | `{ node: IRemoteNodePublic }` | 编辑；token 空则不变 |
+| DELETE | `/api/nodes/[nodeId]` | — | `{ ok: true }` | 删除；若为活动节点则同时清理 Cookie |
+| POST | `/api/nodes/[nodeId]/test` | — | `INodeTestResult` | 连通性、认证、版本测试 |
+| POST | `/api/nodes/select` | `{ nodeId: string \| null }` | `{ ok: true, nodeId }` | 设置/清除活动节点 Cookie |
+| GET | `/api/nodes/active` | — | `{ nodeId: string \| null, node: IRemoteNodePublic \| null }` | 读取 Cookie 对应节点 |
+| GET | `/api/nodes/overview` | — | `INodesOverview` | 聚合本机与远程节点概览 |
+| GET | `/api/nodes/local-token` | — | `{ token: string }` | 复制本机 token；`no-store` |
+
+以上路径全部是“本机专属”，即使活动节点为远程也不代理。
+
+```ts
+interface INodeTestResult {
+  ok: boolean;
+  latencyMs: number;
+  version?: string;
+  apiVersion?: number;
+  hostname?: string;
+  error?: { code: TNodeErrorCode; message: string };
+}
+
+interface INodeSummary {
+  id: string | null;          // null 表示本机
+  name: string;
+  hostname?: string;
+  online: boolean;
+  version?: string;
+  apiVersion?: number;
+  workspaces: { id: string; name: string; groupId?: string | null }[];
+  groups: { id: string; name: string }[];
+  counts: { busy: number; waiting: number };
+  error?: { code: TNodeErrorCode; message: string };
+}
+
+interface INodesOverview {
+  local: INodeSummary;
+  nodes: INodeSummary[];
+}
+```
+
+概览约束：
+
+- `local` 直接读本机工作区与 `StatusManager`，不发起 HTTP。
+- 远程节点并行请求 `GET {baseUrl}/api/nodes/self-overview`，单节点超时 1500ms，失败不影响其他节点。
+- 服务端缓存远程概览 3 秒；同一时刻最多一次刷新。
+- 客户端页面可见时每 5 秒刷新，隐藏时每 15 秒；失败保留节点但标记离线。
+
+## 对等节点接口（B 提供）
+
+以下端点由每个实例提供，且始终作用于该实例本机：
+
+| 方法 | 路径 | 认证 | 响应 |
+| --- | --- | --- | --- |
+| GET | `/api/nodes/peer-info` | `x-pmux-token` 或 A 会话 | `{ app, version, apiVersion, hostname }` |
+| GET | `/api/nodes/self-overview` | `x-pmux-token` 或 A 会话 | `INodeSummary`（`id: null`） |
+
+- `/api/health` 增加 `apiVersion` 字段，保持未认证、轻量；`peer-info` 用于认证校验与版本判断。
+- 串联协议版本常量 `NODE_API_VERSION = 1`，由 `src/lib/remote-node-protocol.ts` 共享。
+- 协议版本不等于 1 时，A 阻止切换并提示升级 B。
+
+## 代理路径判定
+
+```ts
+const REMOTE_PROXY_WS = new Set([
+  '/api/terminal',
+  '/api/timeline',
+  '/api/sync',
+  '/api/status',
+]);
+
+const LOCAL_ONLY_PREFIXES = [
+  '/api/auth/',
+  '/api/nodes',          // 含所有子路径
+  '/api/messages',
+  '/api/manifest',
+  '/api/health',
+  '/api/push/',
+  '/api/app-update',
+  '/api/tailscale/',
+  '/api/cli/',
+  '/api/install',
+  '/api/browser-storage',
+  '/api/status/hook',
+  '/api/status/statusline',
+];
+```
+
+- `/api/nodes` 使用精确匹配或 `'/api/nodes/'` 前缀，避免误伤 `/api/nodesomething`。
+- 其余 `/api/*` 在活动节点为远程时全部代理，包括工作区、布局、终端、时间线、状态、同步、上传、会话文件、Git、统计、配置、快捷提示、侧边栏项、会话标签、输入队列、系统资源、Agent 检查与计划任务。
+- 页面请求、`/_next/*`、静态资源、`/login`、`/tools-required` 始终由 A 提供。
+- WebSocket 仅代理上表四个路径；`/api/install` 与其握手保持本机。
+
+## HTTP 代理契约
+
+请求：
+
+- 目标：`{baseUrl}/api/...`，保留查询串。
+- 方法、请求体原样转发，流式传输，不在代理层整体缓冲。
+- 规范化请求路径并确认仍以 `/api/` 开头；拒绝路径穿越。
+- 删除：`host`、`cookie`、`x-pmux-token`、`connection`、`upgrade`、`keep-alive`、`transfer-encoding`、`te`、`trailer`、`proxy-*`。
+- 设置：`x-pmux-token: <node.token>`；保留 `accept`、`content-type`、`content-length`、`range`、`if-none-match`、`if-modified-since`、`x-pmux-session`。
+- 连接超时 5 秒；响应阶段空闲超时 120 秒；上传不受整体 120 秒限制，但连接建立仍受 5 秒限制。
+
+响应：
+
+- 透传状态码、`content-type`、`content-length`、`cache-control`、`etag`、`last-modified`、`content-disposition`、`accept-ranges`、`content-range`。
+- 必须丢弃 `set-cookie`、`connection`、`keep-alive`、`transfer-encoding`、`te`、`trailer` 与 `www-authenticate`。
+- `301/302/303/307/308` 不转发给浏览器（否则可能绕开 A 直达 B），映射为 `NODE_BAD_RESPONSE`；`304` 正常透传。
+- `401/403` 映射为 A 生成的 `502` 与 `NODE_AUTH_FAILED`，避免客户端跳转登录。
+- 其他 B 响应原样透传，便于现有错误处理。
+
+## WebSocket 代理契约
+
+握手顺序：
+
+1. A 校验自身 session cookie；失败返回 `401`。
+2. A 解析活动节点；无节点则走本机原逻辑。
+3. A 以 `x-pmux-token` 连接 `ws(s)://{host}/api/{terminal|timeline|sync|status}{query}`。
+4. 连接成功后，按 WebSocket 协议在浏览器与 B 之间双向转发帧。
+5. 任一侧关闭时，将关闭码与原因转发给另一侧；异常关闭使用 `1011` 与简短原因。
+6. B 连接失败或 token 无效时，以 `1011` 关闭客户端，原因包含 `node-unreachable` / `node-auth-failed` / `node-incompatible`。
+
+细节：
+
+- 保留原查询串（`session`、`clientId`、`flowControl`、`cols`、`rows` 等）。
+- 二进制与文本帧透明转发；不解析终端协议。
+- A↔B 关闭 `perMessageDeflate`，避免双重压缩与内存放大。
+- 依赖终端应用层 ACK 流控；不在代理层改写消息。
+
+## 错误码
+
+| 代码 | HTTP | 语义 |
+| --- | --- | --- |
+| `NODE_NOT_FOUND` | 404 | 节点不存在 |
+| `NODE_INVALID_URL` | 400 | URL 非 http(s)、含凭据/查询/子路径 |
+| `NODE_INVALID_NAME` | 400 | 节点名称为空、过长或含控制字符 |
+| `NODE_INVALID_TOKEN` | 400 | token 为空、含控制字符或超长 |
+| `NODE_LIMIT_REACHED` | 409 | 节点数量达到上限（32） |
+| `NODE_UNREACHABLE` | 502 | DNS/连接失败/访问范围拒绝 |
+| `NODE_TIMEOUT` | 504 | 连接或响应超时 |
+| `NODE_AUTH_FAILED` | 502 | B 返回 401/403 或 WebSocket 认证失败 |
+| `NODE_INCOMPATIBLE` | 502 | 协议版本不支持或缺少串联端点 |
+| `NODE_BAD_RESPONSE` | 502 | 非预期响应（重定向、非 JSON 的 peer 响应等） |
+
+A 生成的错误统一返回：
+
+```json
+{ "error": "human readable message", "code": "NODE_UNREACHABLE" }
+```
+
+日志记录节点 ID、路径、状态码与耗时；不得记录 token、Cookie 或完整请求头。
+
+## 安全约束
+
+- 节点 URL 由已登录管理员配置；仍拒绝 `file:`、`data:`、`ftp:` 等协议与 URL 内嵌凭据。
+- 建议拒绝云元数据地址（如 `169.254.169.254`、`metadata.google.internal`），其余局域网/回环地址允许，便于同机多实例调试。
+- HTTPS 默认校验证书；首版不提供跳过校验开关。
+- `pmux-node` Cookie 不应被客户端 JavaScript 读取；客户端通过 `/api/nodes/active` 获取状态。
+- 本机 token 复制接口设置 `Cache-Control: no-store`，不写入日志。

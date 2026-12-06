@@ -1,0 +1,27 @@
+import type { NextApiRequest, NextApiResponse } from 'next';
+import { toPublicNode } from '@/lib/remote-node-protocol';
+import { getRemoteNode } from '@/lib/remote-nodes';
+import { buildNodeCookie, getRequestNodeId } from '@/lib/remote-node-cookie';
+import { isSecureRequest } from '@/lib/auth';
+
+const handler = async (req: NextApiRequest, res: NextApiResponse) => {
+  res.setHeader('Cache-Control', 'no-store');
+
+  if (req.method !== 'GET') {
+    res.setHeader('Allow', 'GET');
+    return res.status(405).json({ error: 'Method not allowed' });
+  }
+
+  const nodeId = getRequestNodeId(req);
+  const node = nodeId ? await getRemoteNode(nodeId) : null;
+  if (nodeId && !node) {
+    res.setHeader('Set-Cookie', buildNodeCookie(null, isSecureRequest(req)));
+  }
+
+  return res.status(200).json({
+    nodeId: node ? node.id : null,
+    node: node ? toPublicNode(node) : null,
+  });
+};
+
+export default handler;

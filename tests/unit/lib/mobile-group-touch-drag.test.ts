@@ -10,6 +10,7 @@ vi.mock('next/router', () => ({ useRouter: () => ({ pathname: '/' }) }));
 vi.mock('@/hooks/use-visual-viewport', () => ({ default: () => undefined }));
 vi.mock('@/hooks/use-sidebar-items', () => ({ default: () => ({ items: [] }) }));
 vi.mock('@/components/layout/sidebar-rate-limits', () => ({ default: () => null }));
+vi.mock('@/components/layout/sidebar-nodes', () => ({ default: () => null }));
 vi.mock('@/components/features/workspace/notification-sheet', () => ({
   useNotificationCount: () => ({ attentionCount: 0, busyCount: 0 }),
   NotificationPanel: () => null,

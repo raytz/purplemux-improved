@@ -20,6 +20,18 @@ import { getPageShellLayout } from '@/components/layout/page-shell';
 import { requireAuth } from '@/lib/require-auth';
 import { loadMessagesServer } from '@/lib/load-messages';
 import WorkspacePageLoading from '@/components/features/workspace/workspace-page-loading';
+import { buildNodeCookie } from '@/lib/remote-node-cookie';
+import { getRemoteNode } from '@/lib/remote-nodes';
+import { buildRemotePageData } from '@/lib/remote-node-page';
+import {
+  NODE_COOKIE,
+  isValidNodeId,
+  toPublicNode,
+  type INodeError,
+  type IRemoteNodePublic,
+} from '@/lib/remote-node-protocol';
+import RemoteNodeOffline from '@/components/features/remote-nodes/remote-node-offline';
+import useRemoteNodeStore from '@/hooks/use-remote-node-store';
 
 const TerminalPage = dynamic(
   () => import('@/components/features/workspace/terminal-page'),
@@ -31,18 +43,25 @@ const MobileTerminalPage = dynamic(
   { ssr: false, loading: WorkspacePageLoading },
 );
 
-interface IIndexProps {
+interface IIndexProps extends Record<string, unknown> {
   initialWorkspace: IWorkspaceInitialData;
   initialConfig: IConfigInitialData;
   initialQuickPrompts: IQuickPromptsData;
   initialSidebarItems: ISidebarItemsData;
+  remoteNode: IRemoteNodePublic | null;
+  remoteError: INodeError | null;
+  messages: Record<string, Record<string, unknown>>;
 }
 
-const Index = ({ initialConfig, initialQuickPrompts, initialSidebarItems }: IIndexProps) => {
+const Index = ({ initialConfig, initialQuickPrompts, initialSidebarItems, remoteNode, remoteError }: IIndexProps) => {
   const isMobile = useIsMobile();
   const { setTheme } = useTheme();
   useBrowserTitle('purplemux-improved');
   const themeInitRef = useRef(false);
+  const setActiveNode = useRemoteNodeStore((s) => s.setActiveNode);
+  useEffect(() => {
+    setActiveNode(remoteNode?.id ?? null, remoteNode ?? null);
+  }, [remoteNode, setActiveNode]);
   useEffect(() => {
     if (!themeInitRef.current) {
       themeInitRef.current = true;
@@ -60,7 +79,13 @@ const Index = ({ initialConfig, initialQuickPrompts, initialSidebarItems }: IInd
       <Head>
         <title>purplemux-improved</title>
       </Head>
-      {isMobile ? <MobileTerminalPage /> : <TerminalPage />}
+      {remoteError ? (
+        <RemoteNodeOffline nodeName={remoteNode?.name ?? ''} error={remoteError} />
+      ) : isMobile ? (
+        <MobileTerminalPage />
+      ) : (
+        <TerminalPage />
+      )}
     </SWRConfig>
   );
 };
@@ -68,7 +93,28 @@ const Index = ({ initialConfig, initialQuickPrompts, initialSidebarItems }: IInd
 Index.getLayout = getPageShellLayout;
 
 export const getServerSideProps: GetServerSideProps<IIndexProps> = async (context) =>
-  requireAuth(context, async () => {
+  requireAuth<IIndexProps>(context, async () => {
+    const nodeId = context.req.cookies[NODE_COOKIE];
+    const node = nodeId && isValidNodeId(nodeId) ? await getRemoteNode(nodeId) : null;
+
+    if (node) {
+      const remote = await buildRemotePageData(node);
+      const props: IIndexProps = {
+        initialWorkspace: remote.initialWorkspace,
+        initialConfig: remote.initialConfig,
+        initialQuickPrompts: remote.initialQuickPrompts,
+        initialSidebarItems: remote.initialSidebarItems,
+        remoteNode: toPublicNode(node),
+        remoteError: remote.remoteError,
+        messages: remote.messages,
+      };
+      return { props };
+    }
+
+    if (nodeId) {
+      context.res.setHeader('Set-Cookie', buildNodeCookie(null, context.req.headers['x-forwarded-proto'] === 'https'));
+    }
+
     const [data, configData, quickPrompts, sidebarItems, messages] = await Promise.all([getWorkspaces(), getConfig(), readQuickPrompts(), readSidebarItems(), loadMessagesServer()]);
 
     if (data.workspaces.length === 0) {
@@ -80,7 +126,16 @@ export const getServerSideProps: GetServerSideProps<IIndexProps> = async (contex
     const hostEnvLocked = typeof process.env.HOST === 'string' && process.env.HOST.trim().length > 0;
     const { isBoundToLocalhostOnly } = await import('@/lib/access-filter');
     const bindHostIsLocal = isBoundToLocalhostOnly();
-    return { props: { initialWorkspace: data, initialConfig: { ...safeConfig, hasAuthPassword: !!authPassword, hostEnvLocked, bindHostIsLocal }, initialQuickPrompts: quickPrompts, initialSidebarItems: sidebarItems, messages } };
+    const props: IIndexProps = {
+      initialWorkspace: data,
+      initialConfig: { ...safeConfig, hasAuthPassword: !!authPassword, hostEnvLocked, bindHostIsLocal },
+      initialQuickPrompts: quickPrompts,
+      initialSidebarItems: sidebarItems,
+      remoteNode: null,
+      remoteError: null,
+      messages,
+    };
+    return { props };
   });
 
 export default Index;

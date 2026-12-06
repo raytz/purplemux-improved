@@ -14,6 +14,7 @@ vi.mock('next/head', () => ({ default: () => null }));
 vi.mock('next-themes', () => ({ ThemeProvider: ({ children }: { children: ReactNode }) => children, useTheme: () => ({ resolvedTheme: 'light' }) }));
 vi.mock('sonner', () => ({ Toaster: () => null }));
 vi.mock('@/components/layout/config-theme-sync', () => ({ default: () => null }));
+vi.mock('@/components/features/remote-nodes/remote-node-store-sync', () => ({ default: () => null }));
 vi.mock('@/hooks/use-terminal-theme', () => ({ default: () => ({ theme: { colors: { background: '#000', foreground: '#fff' } } }) }));
 vi.mock('@/hooks/use-custom-style', () => ({ default: vi.fn() }));
 vi.mock('@/hooks/use-agent-status', () => ({ default: vi.fn() }));

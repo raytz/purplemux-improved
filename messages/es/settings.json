@@ -35,7 +35,8 @@
     "sidebarItems": "Barra lateral",
     "agent": "Agente",
     "notification": "Notificaciones",
-    "system": "Sistema"
+    "system": "Sistema",
+    "remoteNodes": "Nodos remotos"
   },
   "browserStorage": {
     "title": "Almacenamiento del sitio en el navegador",
