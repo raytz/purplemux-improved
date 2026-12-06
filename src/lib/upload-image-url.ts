@@ -28,7 +28,16 @@ export const uploadImageUrlFromAnyPrefix = (url: string): string | undefined => 
   const marker = url.indexOf(UPLOAD_IMAGE_PATH_PREFIX);
   if (marker < 0) return undefined;
   // marker 处是 '/api/uploads/' 的起始斜杠，其后是各段路径
-  const suffix = url.slice(marker + UPLOAD_IMAGE_PATH_PREFIX.length).split('/').filter(Boolean);
-  if (!suffix.length) return undefined;
-  return buildUploadImageUrl(suffix);
+  const raw = url.slice(marker + UPLOAD_IMAGE_PATH_PREFIX.length).split('/').filter(Boolean);
+  if (!raw.length) return undefined;
+  // 草稿里的地址已经是 percent-encoded，重建前先解码，
+  // 否则 '%20' 会被再次编码成 '%2520'。
+  const segments = raw.map((segment) => {
+    try {
+      return decodeURIComponent(segment);
+    } catch {
+      return segment;
+    }
+  });
+  return buildUploadImageUrl(segments);
 };

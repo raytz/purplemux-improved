@@ -219,6 +219,184 @@ timeout 回调 `destroy()` 后调 `tryPath(index + 1)`，
 - `electron/main.ts` 的 `readBasePath()` 没有 dev 守卫，
   dev 会读到上次构建遗留的产物 → `!app.isPackaged` 时跳过产物读取。
 
+## 第七轮：代码评审发现（修复后的复审）
+
+第五轮修复后再次代码评审，又发现 9 处问题。均逐条对照源码确认成立并修复，
+不改变子路径部署的整体形态。
+
+### 问题 21（P1）：健康探测的无前缀候选实际请求根路径
+
+`src/lib/lock.ts` 的候选数组写成 `['', withBase('/api/health')]`，
+后一个元素已经带上了 `/api/health`，前一个元素却是空前缀，
+拼接后实际请求 `http://127.0.0.1:<port>/` 而不是 `/api/health`。
+`electron/main.ts` 与 `electron/server-launcher.ts` 用的是
+`prefixes.map(p => `${p}/api/health`)`，写法正确，只有 `lock.ts` 漏了映射。
+
+后果：从根路径升级到子路径、旧实例仍在根路径运行时，无前缀候选永远探测不到，
+可能把活着的实例判成「不是 purplemux」而错误抢锁。
+
+### 问题 22（P1）：超时回调仍然重复推进回退链
+
+`settled` 只防止 `resolve` 两次，不防止回退链推进两次。
+`req.destroy()` 之后还会触发 `'error'`，此刻 `settled` 仍为 false，
+`error` 回调会再次 `tryPath(index + 1)`。首个候选超时——恰是回退存在的目的场景——
+会让后续候选被并发探测两遍：先失败的那条链提前 `resolve(false)`，
+另一条稍后拿到健康响应时 `settle(true)` 变成 no-op。
+
+涉及 `src/lib/lock.ts`、`electron/main.ts`、`electron/server-launcher.ts` 三处。
+修复：每个请求增加独立的 `advanced` 标志，保证一次推进。
+
+### 问题 23（P2）：新增 base-path 代码使用 `function` 关键字
+
+`src/lib/base-path.ts` 的 `withBase`、`withoutBase`、`installBasePathShim`
+以及两个运行时包装器使用 `function`，违反仓库的箭头函数约定。
+包装器需要可 `new`，改用 `class extends`（同时自动继承静态常量）。
+
+### 问题 24（P2）：`isUrlSafeBasePath` 放行 `.` / `..` 段
+
+正则允许纯 `.` / `..` 的段，`/a/..` 这类配置能通过校验。
+浏览器会把 `/a/../api/health` 规范化成 `/api/health`，
+而 `stripBase` 用原始前缀比较，永不匹配，WebSocket 全部落入无路由代理。
+修复：校验阶段拒绝纯 `.` / `..` 段。
+
+### 问题 25（P2）：hook 脚本测试断言的是手抄副本
+
+`tests/unit/lib/hook-settings-base-path.test.ts` 用内联字符串复刻了
+`status-hook.sh` 的请求片段，`hook-settings.ts` 的脚本模板改动时测试仍会通过。
+修复：从 `hook-settings.ts` 导出真实的 `HOOK_SCRIPT_CONTENT`，测试执行它。
+
+### 问题 26（P2）：`sw.js` 在真实浏览器里拼出绝对地址
+
+`self.registration.scope` 在真实浏览器里是绝对地址
+（`https://host/purplemux/`），当前实现拼出的图标与兜底窗口地址也是绝对地址，
+与「根部署下结果与改动前完全一致（`/xxx.png`、`/`）」的验收标准不符。
+单元测试在 vm 沙箱里把 scope 设成相对值才通过，未覆盖真实形态。
+修复：从 scope 中剥掉 scheme+host 得到根相对路径。
+
+### 问题 27（P2）：EventSource 包装器丢失静态常量
+
+WebSocket 包装器复制了 `CONNECTING/OPEN/CLOSING/CLOSED`，
+EventSource 包装器没有，shim 安装后 `window.EventSource.OPEN` 为 undefined。
+改用 `class extends` 后静态常量由原型链继承，两者一致。
+
+### 问题 28（P2）：非字符串 basePath 静默回退
+
+`read-base-path.cjs` 只处理 `typeof basePath === 'string'`，
+`{"basePath": 123}` 或 `null` 既不告警也不报错，静默按根路径启动，
+违背问题 20 的「区分处理并告警、无静默回退」原则。
+修复：字段存在但类型不是字符串时显式告警并忽略该配置。
+
+### 问题 29（P2）：`withBase` 的幂等判断误伤同名内部路径
+
+`withBase` 用 `path.startsWith(base)` 推断「已带前缀」。
+当 basePath 与应用顶级路由同名（如 `/api`）时，
+`withBase('/api/health')` 会原样返回，漏加前缀。
+修复：`withBase` 只负责给内部路径加前缀，不再推断；
+来源不可控、可能已带前缀的值（`file-preview` 的 `returnTo`）
+改用显式的 `withBaseOnce`。
+
+## 第八轮：第二轮复审发现
+
+第七轮改动后的复审又提出 10 条意见，其中 8 条成立，2 条经核实不成立。
+
+### 问题 30（P1）：运行时 shim 对 Next 自己的资源地址二次加前缀
+
+Next 的 `route-loader` 在客户端切换路由时用 `fetch(assetPrefix + '/_next/...css')`
+加载样式，`assetPrefix` 已等于 basePath（`/purplemux/_next/...`）。
+第七轮把 `withBase` 改为不再推断幂等后，shim 会再补一次前缀，
+请求变成 `/purplemux/purplemux/_next/...` 而 404，首次客户端路由切换即失败。
+
+修复：shim 内部（字符串分支与 `withBaseSameOrigin`）改用 `withBaseOnce`。
+`withBase` 保持「入参一定是内部路径」的契约，供应用字面量调用。
+
+### 问题 31（P1）：用 `class extends` 包装内建构造器
+
+WebSocket / EventSource 是内建构造器，子类化在部分浏览器里不被支持
+（构造时抛 `TypeError`），且测试用普通 class 桩掩盖了该风险。
+
+修复：改用 `Proxy` 的 `construct` 陷阱，每次 `new` 都通过
+`Reflect.construct` 创建原生实例；静态常量与 `prototype` 由 Proxy 透传，
+子协议等构造函数参数原样转发。
+
+### 问题 32（P1）：健康探测遇到非 purplemux 的 JSON 即停止
+
+候选路径返回任意可解析 JSON（如其它应用的 `{"error":"not found"}`）时，
+旧逻辑直接 `settle(false)`，不再探测后续候选，可能漏掉真正运行中的实例。
+
+修复：只有 `app === 'purplemux'` 才判定健康，其它 JSON 与非 JSON 一样继续下一个候选，
+候选耗尽才判定不可用。
+
+### 问题 33（P1）：Electron 读取 basePath 未做 URL 安全校验
+
+`electron/main.ts` 直接把构建产物里的 basePath 拼进窗口地址，
+而服务端会忽略不合法的前缀并以根路径运行（问题 24），两侧不一致。
+
+修复：新增 `electron/base-path.ts`，`readBakedBasePath()` 与服务端共用同一套校验规则
+（URL 安全字符、拒绝 `.` / `..` 段），`main.ts` 与 `server-launcher.ts` 统一使用。
+
+### 问题 34（P2）：`server-launcher.ts` 开发期仍读构建产物
+
+`main.ts` 有 `!app.isPackaged` 守卫，launcher 没有。虽然 launcher 目前只由
+打包应用的 launch agent 启动，仍补上 `NODE_ENV !== 'development'` 守卫保持一致。
+
+### 问题 35（P1）：草稿缩略图重建时重复 percent-encode
+
+`uploadImageUrlFromAnyPrefix()` 把已编码的路径段直接交给
+`buildUploadImageUrl()` 再编码，`image%20name.png` 会变成
+`image%2520name.png`，刷新后未发送的附件图片 404。
+
+修复：重建前先 `decodeURIComponent` 每一段（解码失败时保留原值）。
+
+### 问题 36（P2）：`sw.js` 的 scope 带 query/fragment
+
+`scopePath()` 只剥 scheme+host，`https://host/purplemux/?v=2` 会得到
+`/purplemux/?v=2/` 这类错误前缀。修复：先截掉 `?` / `#` 之后的内容。
+
+### 经核实不成立的两条
+
+- **`removePortFile()` 删除 base-path 的时序**：`removePortFile()` 先删除 `port`
+  再删除 `base-path`，而 hook 脚本都以 `port` 文件存在为前置条件；
+  服务端 shutdown 也先调用 `removePortFile()` 再 `server.close()`，
+  此时新的 hook 已因 `port` 缺失而退出，不存在「有 port 无前缀」的窗口。
+- **`httpOrigin()` 把 `ws:` 与 `http:` 视为同源**：页面 origin 只会是
+  `http:` / `https:`，与 `ws:` / `wss:` 归一化后比较，
+  实际上等价于 `http↔ws`、`https↔wss` 的成对匹配；
+  `http` 页面 + `wss`、`https` 页面 + `ws` 都会被判为跨域而不改写。
+
+## 第九轮：第三轮复审发现
+
+第三轮复审提出 5 条意见，4 条成立并修复，1 条核实不成立。
+
+### 问题 37（P2）：新增的 `electron/base-path.ts` 未纳入版本控制
+
+该文件是第八轮新增的模块，若提交时遗漏，检出的 Electron 入口会因找不到模块而无法编译。
+处理：已用 `git add -N` 标记，使其进入差异与后续提交。
+
+### 问题 38（P2）：WebSocket 相对地址被解析成 http(s) 协议
+
+`resolveTarget()` 以页面地址为基准解析相对 URL，得到 `https://host/...` 后
+直接传给原生 WebSocket 构造器，而它只接受 `ws:` / `wss:`。
+原生行为下相对地址本身也会失败，但 shim 应给出正确的目标地址。
+
+修复：新增 `resolveWebSocketTarget()`，解析后把 `http:` / `https:` 换成 `ws:` / `wss:`。
+
+### 问题 39（P2）：`post-build.js` 只匹配无引号的 CSS 字体地址
+
+只匹配 `url(/fonts/`；若构建输出保留引号（`url("/fonts/...`），补前缀会静默失效。
+修复：正则同时匹配无引号、单引号与双引号写法并保留原引号。
+
+### 问题 40（P2）：`read-base-path.cjs` 使用 `function` 关键字
+
+该文件是本分支新增的模块，5 个函数声明违反仓库的箭头函数约定。
+修复：全部改为箭头函数常量，保持定义顺序。
+
+### 经核实不成立的一条
+
+- **`new Request(url, request)` 破坏流式 body**：以 `Request` 作为第二参数的写法
+  是 Service Worker 改写请求 URL 的标准做法（`new Request(newUrl, event.request)`），
+  浏览器与 undici 均接受；在本仓库 Node 环境下实测（含 ReadableStream body 与 `duplex`）
+  也正常。仓库内也没有任何调用点把 `Request` 对象传给 `fetch`。
+
 ## 验收标准
 
 1. 生产运行时从实际运行的构建产物读取 basePath：覆盖「从其他 cwd 启动的安装包」
@@ -257,5 +435,25 @@ timeout 回调 `destroy()` 后调 `tryPath(index + 1)`，
 19. Electron 的 app-update、空闲检查与新窗口地址都带上前缀。
 20. 非 URL 安全的 basePath 被显式拒绝并告警，不静默失效。
 21. 运行相关测试、完整 TypeScript 检查与改动文件 ESLint，并记录实际结果与限制。
+22. 健康探测的三个候选都请求 `${prefix}/api/health`：无前缀候选请求 `/api/health`，
+    不请求站点根路径。
+23. 任一候选超时后回退链只推进一次，后续候选不会被并发重复探测。
+24. `src/lib/base-path.ts` 的函数使用箭头函数或 `class`，不使用 `function` 关键字。
+25. `.` / `..` 段的 basePath 被校验拒绝；配置字段类型错误时显式告警。
+26. hook 脚本测试执行 `hook-settings.ts` 真实生成的脚本内容。
+27. `sw.js` 的通知图标与兜底窗口在真实（绝对）scope 下仍是根相对地址：
+    根部署为 `/xxx.png`、`/`，子路径部署为 `/purplemux/xxx.png`、`/purplemux/`。
+28. WebSocket 与 EventSource 包装器都继承静态常量。
+29. basePath 与应用路由同名（如 `/api`）时，`withBase('/api/health')`
+    仍得到 `/api/api/health`；可能已带前缀的外部值仍只加一次前缀。
+30. 运行时 shim 对已带前缀的 Next 资源地址（`/<basePath>/_next/...`）不再重复加前缀；
+    WebSocket / EventSource 的构造函数参数（子协议、init）原样转发。
+31. 健康探测遇到非 purplemux 的 JSON 响应时继续尝试后续候选，候选耗尽才判定不可用。
+32. Electron 与服务端使用同一套 basePath 校验，不合法时都按根路径处理；
+    launcher 在开发期不读取构建产物。
+33. 草稿缩略图重建不重复 percent-encode，含空格与非 ASCII 的文件名刷新后仍可加载。
+34. `sw.js` 的注册作用域带 query / fragment 时，图标与兜底窗口地址仍正确。
+35. WebSocket 相对地址解析后按页面协议映射为 `ws:` / `wss:`，再传给原生构造器。
+36. `post-build.js` 的字体地址补前缀同时兼容 `url(/fonts/)`、`url("/fonts/")`、`url('/fonts/')`。
 
 见 [任务](./task.md) 和 [实施与验证](./result.md)。

@@ -3,6 +3,7 @@ import * as http from 'http';
 import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
+import { readBakedBasePath } from './base-path';
 
 const PORT_FILE = path.join(os.homedir(), '.purplemux', 'port');
 const DEFAULT_PORT = 8022;
@@ -16,22 +17,11 @@ const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
  */
 const healthPaths = (): string[] => {
   const prefixes = [''];
-  const appDir = process.env.__PMUX_APP_DIR_UNPACKED || process.env.__PMUX_APP_DIR || process.cwd();
-  for (const file of [
-    path.join(appDir, '.next', 'standalone', '.next', 'required-server-files.json'),
-    path.join(appDir, '.next', 'required-server-files.json'),
-  ]) {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-      const basePath = parsed?.config?.basePath;
-      if (typeof basePath === 'string' && basePath && basePath !== '/') {
-        const prefix = basePath.startsWith('/') ? basePath.replace(/\/+$/, '') : `/${basePath.replace(/\/+$/, '')}`;
-        prefixes.push(prefix);
-        break;
-      }
-    } catch {
-      // 产物不存在：按根路径处理
-    }
+  // 与 main.ts 一致：开发期不读构建产物，避免用上一次构建遗留的前缀探测 dev server。
+  if (process.env.NODE_ENV !== 'development') {
+    const appDir = process.env.__PMUX_APP_DIR_UNPACKED || process.env.__PMUX_APP_DIR || process.cwd();
+    const baked = readBakedBasePath(appDir);
+    if (baked) prefixes.push(baked);
   }
   // 运行实例的前缀可能与构建产物不同（升级换前缀时），base-path 文件里保存的是它。
   try {
@@ -57,10 +47,18 @@ const isPurplemuxServerHealthy = (port: number): Promise<boolean> =>
       resolve(healthy);
     };
     const tryPath = (index: number) => {
+      if (settled) return;
       if (index >= paths.length) {
         settle(false);
         return;
       }
+      // timeout 销毁请求后还会触发 'error'，两者只能推进一次回退链。
+      let advanced = false;
+      const advance = () => {
+        if (advanced || settled) return;
+        advanced = true;
+        tryPath(index + 1);
+      };
       const req = http.get(`http://127.0.0.1:${port}${paths[index]}`, { timeout: 1500 }, (res) => {
         let body = '';
         res.on('data', (chunk: Buffer) => {
@@ -69,20 +67,20 @@ const isPurplemuxServerHealthy = (port: number): Promise<boolean> =>
         res.on('end', () => {
           try {
             const data = JSON.parse(body) as { app?: string };
-            settle(data.app === 'purplemux');
+            if (data.app === 'purplemux') {
+              settle(true);
+              return;
+            }
           } catch {
-            tryPath(index + 1);
+            // 不是 JSON：继续尝试下一个候选
           }
+          advance();
         });
       });
-      req.on('error', () => {
-        if (settled) return;
-        tryPath(index + 1);
-      });
+      req.on('error', advance);
       req.on('timeout', () => {
-        if (settled) return;
+        advance();
         req.destroy();
-        tryPath(index + 1);
       });
     };
     tryPath(0);

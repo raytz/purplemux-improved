@@ -1,4 +1,5 @@
 import { prepareDesktopRuntime } from './desktop-runtime';
+import { readBakedBasePath } from './base-path';
 import { app, BrowserWindow, shell, Menu, ipcMain, session, screen, Notification, nativeTheme, dialog, autoUpdater as nativeUpdater, type IpcMainInvokeEvent } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import { createDesktopUpdater } from './app-updater';
@@ -38,21 +39,9 @@ const readBasePath = (): string => {
   // 引用上一次构建遗留的产物会用过期前缀访问 dev 服务器。
   if (!app.isPackaged) return '';
   const appDir = process.env.__PMUX_APP_DIR_UNPACKED || process.env.__PMUX_APP_DIR || process.cwd();
-  for (const file of [
-    path.join(appDir, '.next', 'standalone', '.next', 'required-server-files.json'),
-    path.join(appDir, '.next', 'required-server-files.json'),
-  ]) {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-      const basePath = parsed?.config?.basePath;
-      if (typeof basePath === 'string' && basePath && basePath !== '/') {
-        return basePath.startsWith('/') ? basePath.replace(/\/+$/, '') : `/${basePath.replace(/\/+$/, '')}`;
-      }
-    } catch {
-      // 产物不存在：按根路径处理
-    }
-  }
-  return '';
+  // 与服务端共用 URL 安全校验：服务端会忽略不合法的前缀并以根路径运行，
+  // 桌面端必须跟随，否则窗口地址与服务端实际挂载点不一致。
+  return readBakedBasePath(appDir);
 };
 let basePath = '';
 
@@ -785,10 +774,18 @@ const getServerHealth = (port: number): Promise<IServerHealth | null> =>
       resolve(health);
     };
     const tryPath = (index: number) => {
+      if (settled) return;
       if (index >= paths.length) {
         settle(null);
         return;
       }
+      // timeout 销毁请求后还会触发 'error'，两者只能推进一次回退链。
+      let advanced = false;
+      const advance = () => {
+        if (advanced || settled) return;
+        advanced = true;
+        tryPath(index + 1);
+      };
       const req = http.get(`http://127.0.0.1:${port}${paths[index]}`, { timeout: 1500 }, (res) => {
         let body = '';
         res.on('data', (chunk: Buffer) => {
@@ -797,20 +794,20 @@ const getServerHealth = (port: number): Promise<IServerHealth | null> =>
         res.on('end', () => {
           try {
             const data = JSON.parse(body) as IServerHealth;
-            settle(data.app === 'purplemux' ? data : null);
+            if (data.app === 'purplemux') {
+              settle(data);
+              return;
+            }
           } catch {
-            tryPath(index + 1);
+            // 不是 JSON：继续尝试下一个候选
           }
+          advance();
         });
       });
-      req.on('error', () => {
-        if (settled) return;
-        tryPath(index + 1);
-      });
+      req.on('error', advance);
       req.on('timeout', () => {
-        if (settled) return;
+        advance();
         req.destroy();
-        tryPath(index + 1);
       });
     };
     tryPath(0);

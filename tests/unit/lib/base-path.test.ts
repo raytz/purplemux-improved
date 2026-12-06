@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getBasePath, withBase, withoutBase } from '@/lib/base-path';
+import { getBasePath, withBase, withBaseOnce, withoutBase } from '@/lib/base-path';
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -17,10 +17,16 @@ describe('base path prefixing', () => {
     expect(withBase('/login')).toBe('/purplemux/login');
   });
 
-  it('never prefixes a path twice', () => {
+  it('treats root-absolute input as an internal path even when it shares the basePath', () => {
+    vi.stubEnv('NEXT_PUBLIC_BASE_PATH', '/api');
+    expect(withBase('/api/health')).toBe('/api/api/health');
+  });
+
+  it('prefixes externally supplied paths at most once', () => {
     vi.stubEnv('NEXT_PUBLIC_BASE_PATH', '/purplemux');
-    expect(withBase('/purplemux/api/uploads/a.png')).toBe('/purplemux/api/uploads/a.png');
-    expect(withBase('/purplemux')).toBe('/purplemux');
+    expect(withBaseOnce('/purplemux/api/uploads/a.png')).toBe('/purplemux/api/uploads/a.png');
+    expect(withBaseOnce('/purplemux')).toBe('/purplemux');
+    expect(withBaseOnce('/api/uploads/a.png')).toBe('/purplemux/api/uploads/a.png');
   });
 
   it('leaves relative paths alone', () => {

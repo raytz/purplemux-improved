@@ -101,11 +101,29 @@ test('isUrlSafeBasePath accepts URL-safe path segments only', () => {
   assert.equal(isUrlSafeBasePath('/a?b'), false);
   assert.equal(isUrlSafeBasePath('/a b'), false);
   assert.equal(isUrlSafeBasePath('/a\\b'), false);
+  // '.' / '..' 段会被浏览器规范化掉，与运行期原始前缀对不上
+  assert.equal(isUrlSafeBasePath('/.'), false);
+  assert.equal(isUrlSafeBasePath('/..'), false);
+  assert.equal(isUrlSafeBasePath('/a/../b'), false);
 });
 
 test('readBasePath ignores a basePath that is not URL safe', () => {
   fs.writeFileSync(path.join(workspace, 'purplemux.config.json'), JSON.stringify({ basePath: '/工作台' }));
   assert.equal(readBasePath(workspace), '');
+});
+
+test('readBasePath warns when basePath is not a string', () => {
+  fs.writeFileSync(path.join(workspace, 'purplemux.config.json'), JSON.stringify({ basePath: 123 }));
+  const warnings = [];
+  const originalWarn = console.warn;
+  console.warn = (message) => warnings.push(String(message));
+  try {
+    assert.equal(readBasePath(workspace), '');
+  } finally {
+    console.warn = originalWarn;
+  }
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /必须是字符串/);
 });
 
 test('readBasePath warns on a malformed config file instead of silently skipping it', () => {

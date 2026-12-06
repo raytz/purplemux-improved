@@ -40,8 +40,10 @@ if (basePath) {
   let patched = 0;
   for (const full of walk(path.join(root, '.next', 'static'))) {
     const css = fs.readFileSync(full, 'utf8');
-    if (!css.includes('url(/fonts/')) continue;
-    fs.writeFileSync(full, css.split('url(/fonts/').join(`url(${basePath}/fonts/`));
+    // 兼容 url(/fonts/...) 与 url("/fonts/...")、url('/fonts/...) 三种写法
+    const next = css.replace(/url\((['"]?)\/fonts\//g, (_match, quote) => `url(${quote}${basePath}/fonts/`);
+    if (next === css) continue;
+    fs.writeFileSync(full, next);
     patched += 1;
   }
   console.log(`[post-build] CSS font paths prefixed with ${basePath} (${patched} files)`);

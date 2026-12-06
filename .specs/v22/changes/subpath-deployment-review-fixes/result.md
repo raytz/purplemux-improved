@@ -564,3 +564,105 @@ Next 服务器；修复后两种路径均被 401 拦截。
 （其内含复制来的 `node_modules` 与 Next 产物，产生 2.6 万个 error）。
 已在 `eslint.config.mjs` 的 `globalIgnores` 中加入 `.pmux-run/**`，
 并在 `.gitignore` 中忽略该目录——它是本地验证产物，不属于交付内容。
+
+---
+
+# 第七轮：修复后复审 9 项意见的处理结果
+
+## 实施
+
+| 问题 | 处理 |
+| --- | --- |
+| 21 健康探测无前缀候选 | `lock.ts` 的候选改为 `prefixes.map((p) => `${p}/api/health`)`，与 Electron 两处写法一致；无前缀候选请求 `/api/health`。 |
+| 22 超时双重推进回退链 | `lock.ts`、`electron/main.ts`、`electron/server-launcher.ts` 三处为每个请求增加独立的 `advanced` 标志，`timeout` 先 `advance()` 再 `destroy()`，随后的 `error` 为 no-op。 |
+| 23 `function` 关键字 | `withBase`、`withoutBase`、`installBasePathShim` 改为箭头函数；WebSocket / EventSource 包装器改为 `class extends NativeWS/NativeES`，可 `new` 且自动继承静态常量。 |
+| 24 `.` / `..` 段 | `isUrlSafeBasePath()` 在正则校验后额外拒绝纯 `.` / `..` 段；补 `test/cli` 用例。 |
+| 25 测试手抄脚本 | `hook-settings.ts` 导出 `HOOK_SCRIPT_CONTENT`，测试直接写入并执行真实生成的脚本。 |
+| 26 `sw.js` 绝对 scope | `scopePath()` 用正则剥掉 scope 的 scheme+host，得到根相对路径：根部署 `/xxx.png`、`/`，子路径 `/purplemux/xxx.png`、`/purplemux/`。 |
+| 27 EventSource 静态常量 | 改用 `class extends`，`CONNECTING/OPEN/CLOSED` 由静态继承保留；补断言 `EventSource.OPEN`、`WebSocket.OPEN`。 |
+| 28 非字符串 basePath | `read-base-path.cjs` 在字段存在但类型不是字符串时显式告警并忽略该配置；补 CLI 用例。 |
+| 29 `withBase` 幂等误判 | `withBase` 只给内部路径加前缀，不再用 `startsWith` 推断；新增 `withBaseOnce` 供 `file-preview` 的 `returnTo` 这类外部来源使用。补 `/api` 同名用例与 `withBaseOnce` 用例。 |
+
+## 验证
+
+| 验证 | 结果 |
+| --- | --- |
+| `node_modules/.bin/tsc --noEmit` | 通过（无输出） |
+| 改动文件 `eslint` | 0 error（`electron/*`、`scripts/*.cjs` 命中忽略规则，仅提示 warning） |
+| 相关 vitest（base-path、base-path-shim、notification-worker、hook-settings-base-path） | 4 个文件 22 项通过 |
+| `node --test tests/cli/read-base-path.test.cjs` | 11 项通过（新增 `.`/`..` 与类型告警用例） |
+| 完整 `vitest run` | 259 个文件通过、2 个跳过；2606 项通过、15 项跳过，无失败 |
+
+## 未完成与限制
+
+- 本轮仍只做源码修复与单元测试，未重新执行 `pnpm build` 与浏览器/Electron 实机验证；
+  子路径部署的整体行为在前几轮已实测，本轮改动集中在健康探测、校验与客户端包装器，
+  未触及构建与路由结构。
+- `readBakedBasePath()` 对 `config.basePath` 非字符串仍跳过（该值由 Next 生成，
+  不由用户配置），未加告警。
+
+---
+
+# 第八轮：第二轮复审 10 项意见的处理结果
+
+## 实施
+
+| 问题 | 处理 |
+| --- | --- |
+| 30 shim 二次加前缀 Next 资源 | 字符串分支与 `withBaseSameOrigin()` 改用 `withBaseOnce()`；`withBase()` 仍只用于内部字面量。补「已带前缀的 `/_next/*.css` 不再改写」用例。 |
+| 31 `class extends` 包装内建构造器 | WebSocket / EventSource 改用 `Proxy` 的 `construct` 陷阱 + `Reflect.construct`，每次创建原生实例，静态常量与 `prototype` 透传。补子协议转发断言。 |
+| 32 非 purplemux JSON 提前停止 | 三处健康探测改为只有 `app === 'purplemux'` 才判健康，其它 JSON 继续下一个候选。 |
+| 33 Electron 未校验 basePath | 新增 `electron/base-path.ts`，`main.ts` 与 `server-launcher.ts` 共用与服务端一致的 URL 安全校验。 |
+| 34 launcher 开发期读产物 | `healthPaths()` 在 `NODE_ENV === 'development'` 时跳过构建产物。 |
+| 35 草稿缩略图重复编码 | `uploadImageUrlFromAnyPrefix()` 重建前逐段 `decodeURIComponent`，失败时保留原值；补空格、非 ASCII 与旧前缀用例。 |
+| 36 scope 带 query/fragment | `scopePath()` 先截掉 `?` / `#` 之后的内容。 |
+| 驳回 5 | `removePortFile()` 先删 `port` 再删 `base-path`，hook 脚本以 `port` 存在为前提，不存在「有 port 无前缀」窗口。 |
+| 驳回 10 | 页面 origin 恒为 `http(s):`，归一化后等价于 `http↔ws`、`https↔wss` 成对匹配，`https` 页面 + `ws` 不会被视为同源。 |
+
+## 验证
+
+| 验证 | 结果 |
+| --- | --- |
+| `node_modules/.bin/tsc --noEmit` | 通过（无输出） |
+| 改动文件 `eslint` | 0 error（`electron/*` 命中忽略规则，仅提示 warning） |
+| `tsup --config electron/tsup.config.ts` | 构建成功，`main.js` / `server-launcher.js` 均包含新增的 `base-path` 模块 |
+| 相关 vitest（base-path、base-path-shim、notification-worker、hook-settings-base-path、upload-image-url、attachment-draft） | 6 个文件 35 项通过 |
+| `node --test tests/cli/read-base-path.test.cjs` | 11 项通过 |
+| 完整 `vitest run`（第一次） | 259 文件通过、2 跳过；2606 项通过、15 跳过，无失败 |
+| 完整 `vitest run`（复审修复后） | 257 文件通过、2 跳过、2 文件（11 项）5 秒超时；随后重跑时失败文件集合变化（4 文件 / 13 项），确认是本机负载下的既有不稳定项 |
+| 单独重跑 `terminal-keys-ui` / `terminal-write-queue` | 仍偶发 5 秒超时（分别 1 项），与本轮改动无关 |
+
+失败的两个文件是 jsdom 交互与 xterm 64 MiB 压测用例，不 import 本轮任何改动模块，
+历轮记录中已多次在本机复现同样的超时，判定为环境性能导致的既有不稳定项。
+
+## 未完成与限制
+
+- 未重新执行 `pnpm build` 与真实浏览器/Electron 实机验证；本轮改动集中在客户端包装器、
+  健康探测与配置校验，已用单元测试覆盖，但 `Proxy` 包装在真实浏览器中的行为
+  仍建议在下次端到端验证时复核。
+- `Proxy` 依赖 ES6，与项目既有目标浏览器一致。
+
+---
+
+# 第九轮：第三轮复审 5 项意见的处理结果
+
+## 实施
+
+| 问题 | 处理 |
+| --- | --- |
+| 37 新增模块未跟踪 | `electron/base-path.ts` 已 `git add -N`，进入差异与后续提交；提交时需确认为 `A` 状态。 |
+| 38 WebSocket 相对地址 | 新增 `resolveWebSocketTarget()`，把解析后的 `http(s):` 映射为 `ws(s):`；补相对地址用例。 |
+| 39 CSS 字体地址带引号 | `post-build.js` 的正则兼容无引号与单/双引号三种写法，并保留原引号。 |
+| 40 `function` 关键字 | `read-base-path.cjs` 的 5 个函数声明改为箭头函数常量。 |
+| 驳回：`new Request(url, request)` | Service Worker 改写请求 URL 的标准写法，undici 实测（含流式 body + duplex）通过；仓库内无调用点传 `Request` 对象。 |
+
+## 验证
+
+| 验证 | 结果 |
+| --- | --- |
+| `node_modules/.bin/tsc --noEmit` | 通过 |
+| 改动文件 `eslint` | 0 error（`scripts/*` 命中忽略规则） |
+| `node --check`（post-build.js / read-base-path.cjs / sw.js） | 通过 |
+| `vitest run base-path base-path-shim` | 2 个文件 19 项通过 |
+| `node --test tests/cli/read-base-path.test.cjs` | 11 项通过 |
+| CSS 正则手测 | `url(/fonts/x)`、`url("/fonts/x")`、`url('/fonts/x')` 均正确加前缀，其它路径不变 |

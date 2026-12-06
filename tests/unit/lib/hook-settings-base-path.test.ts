@@ -4,6 +4,7 @@ import { createServer, type Server } from 'node:http';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { HOOK_SCRIPT_CONTENT } from '@/lib/hook-settings';
 
 /**
  * hook 脚本在 shell 进程里执行，浏览器的运行时 shim 覆盖不到，
@@ -49,14 +50,8 @@ describe('hook scripts honour the published base path', () => {
     await fs.writeFile(path.join(home, '.purplemux', 'cli-token'), 'token');
     await fs.writeFile(path.join(home, '.purplemux', 'base-path'), '/purplemux');
 
-    // 复刻 status-hook.sh 的请求部分
-    await runScript('hook.sh', `#!/bin/sh
-PORT=$(cat "$HOME/.purplemux/port") || exit 0
-TOKEN=$(cat "$HOME/.purplemux/cli-token") || exit 0
-BASE=""
-[ -f "$HOME/.purplemux/base-path" ] && BASE=$(cat "$HOME/.purplemux/base-path")
-curl -s -X POST -o /dev/null -H "x-pmux-token: \${TOKEN}" -d '{}' "http://localhost:\${PORT}\${BASE}/api/status/hook"
-`, {});
+    // 执行 hook-settings.ts 真实生成的脚本，而不是手抄的副本
+    await runScript('hook.sh', HOOK_SCRIPT_CONTENT, {});
 
     expect(received).toEqual(['/purplemux/api/status/hook']);
   });
@@ -67,13 +62,7 @@ curl -s -X POST -o /dev/null -H "x-pmux-token: \${TOKEN}" -d '{}' "http://localh
     await fs.writeFile(path.join(home, '.purplemux', 'cli-token'), 'token');
     await fs.writeFile(path.join(home, '.purplemux', 'base-path'), '');
 
-    await runScript('hook.sh', `#!/bin/sh
-PORT=$(cat "$HOME/.purplemux/port") || exit 0
-TOKEN=$(cat "$HOME/.purplemux/cli-token") || exit 0
-BASE=""
-[ -f "$HOME/.purplemux/base-path" ] && BASE=$(cat "$HOME/.purplemux/base-path")
-curl -s -X POST -o /dev/null -H "x-pmux-token: \${TOKEN}" -d '{}' "http://localhost:\${PORT}\${BASE}/api/status/hook"
-`, {});
+    await runScript('hook.sh', HOOK_SCRIPT_CONTENT, {});
 
     expect(received).toEqual(['/api/status/hook']);
   });

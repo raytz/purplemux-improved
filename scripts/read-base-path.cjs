@@ -13,13 +13,13 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
-function normalizeBasePath(value) {
+const normalizeBasePath = (value) => {
   if (typeof value !== 'string') return '';
   let s = value.trim();
   if (!s || s === '/') return '';
   if (!s.startsWith('/')) s = `/${s}`;
   return s.replace(/\/+$/, '');
-}
+};
 
 /**
  * basePath 必须是 URL 安全的路径段序列。
@@ -33,16 +33,19 @@ function normalizeBasePath(value) {
  * 不满足时返回 null，由调用方告警并拒绝该配置，
  * 而不是让前缀静默失效（表现为 WebSocket 全部连不上、页面 404）。
  */
-function isUrlSafeBasePath(value) {
+const isUrlSafeBasePath = (value) => {
   if (typeof value !== 'string') return false;
   const s = value.trim();
   if (!s || s === '/') return true;
   if (!s.startsWith('/')) return false;
+  const normalized = s.replace(/\/+$/, '');
   // 每一段都必须是 URL 安全字符（unreserved + 子分隔符里的连字符/点/下划线/~）
-  return /^\/(?:[A-Za-z0-9._~-]+(?:\/[A-Za-z0-9._~-]+)*)?$/.test(s.replace(/\/+$/, ''));
-}
+  if (!/^\/(?:[A-Za-z0-9._~-]+(?:\/[A-Za-z0-9._~-]+)*)?$/.test(normalized)) return false;
+  // 纯 '.' / '..' 段会被浏览器规范化掉，运行期前缀与规范化后的 pathname 永远对不上
+  return !normalized.split('/').some((segment) => segment === '.' || segment === '..');
+};
 
-function readBasePath(root = process.cwd()) {
+const readBasePath = (root = process.cwd()) => {
   const candidates = [
     path.join(root, 'purplemux.config.json'),
     path.join(os.homedir(), '.purplemux', 'config.json'),
@@ -57,7 +60,13 @@ function readBasePath(root = process.cwd()) {
     }
     try {
       const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed.basePath === 'string') {
+      if (parsed && typeof parsed === 'object' && 'basePath' in parsed) {
+        if (typeof parsed.basePath !== 'string') {
+          console.warn(
+            `[basePath] ${file} 的 basePath 必须是字符串，已忽略该配置（改为根路径部署）。`,
+          );
+          continue;
+        }
         if (!isUrlSafeBasePath(parsed.basePath)) {
           console.warn(
             `[basePath] ${file} 的 basePath "${parsed.basePath}" 不是 URL 安全的路径，` +
@@ -77,7 +86,7 @@ function readBasePath(root = process.cwd()) {
     }
   }
   return '';
-}
+};
 
 /**
  * 从构建产物里读取 Next 固化的 basePath。
@@ -85,7 +94,7 @@ function readBasePath(root = process.cwd()) {
  *
  * @param {string} appDir 实际运行 standalone 产物的目录
  */
-function readBakedBasePath(appDir = process.cwd()) {
+const readBakedBasePath = (appDir = process.cwd()) => {
   const candidates = [
     // 生产：standalone 产物自带 required-server-files.json（npm 包只发布 .next/standalone/）
     path.join(appDir, '.next', 'standalone', '.next', 'required-server-files.json'),
@@ -111,7 +120,7 @@ function readBakedBasePath(appDir = process.cwd()) {
     }
   }
   return undefined;
-}
+};
 
 /**
  * 解析运行期应使用的 basePath。
@@ -124,12 +133,12 @@ function readBakedBasePath(appDir = process.cwd()) {
  *   此时引用上一次构建的产物反而会造成前后端不一致）。
  * @returns {{ basePath: string, baked: string | undefined, configured: string }}
  */
-function resolveBasePath(appDir = process.cwd(), options = {}) {
+const resolveBasePath = (appDir = process.cwd(), options = {}) => {
   const useBuildArtifact = options.useBuildArtifact !== false;
   const baked = useBuildArtifact ? readBakedBasePath(options.artifactDir || appDir) : undefined;
   const configured = readBasePath(appDir);
   return { basePath: baked ?? configured, baked, configured };
-}
+};
 
 module.exports = {
   readBasePath,

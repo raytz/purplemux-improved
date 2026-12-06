@@ -39,3 +39,26 @@
       启动横幅前缀、fetch shim 绝对同源 URL、`readBasePath()` dev 守卫。
 - [x] 补充本轮回归测试（hook 脚本功能测试、Codex launcher 子路径、
       basePath URL 安全校验、跨前缀草稿用例）并通过类型检查、ESLint 与测试。
+- [x] 复核修复后的代码评审 9 项意见（问题 21–29），写入规格与验收标准。
+- [x] 修正 `lock.ts` 健康探测：无前缀候选请求 `/api/health` 而非站点根路径。
+- [x] 三处健康探测的超时/错误回调改用每个请求独立的 `advanced` 标志，回退链只推进一次。
+- [x] `base-path.ts` 的 `function` 改为箭头函数；WebSocket/EventSource 包装器改为 `class extends`，
+      静态常量由继承保留。
+- [x] `isUrlSafeBasePath` 拒绝 `.` / `..` 段；配置文件 `basePath` 类型错误时显式告警。
+- [x] hook 脚本测试改为执行 `hook-settings.ts` 导出的真实 `HOOK_SCRIPT_CONTENT`。
+- [x] `sw.js` 从绝对 scope 中剥掉 scheme+host，根部署结果恢复为 `/xxx.png`、`/`。
+- [x] `withBase` 不再用 `startsWith` 推断幂等；外部来源的 `returnTo` 改用 `withBaseOnce`。
+- [x] 运行相关测试、完整 `vitest run`、TypeScript 检查与改动文件 ESLint。
+- [x] 复核第二轮复审的 10 条意见（问题 30–36，另 2 条经核实不成立），写入规格。
+- [x] shim 改用 `withBaseOnce()`，避免对 Next 已带前缀的 `/_next/*` 资源二次加前缀。
+- [x] WebSocket / EventSource 包装器由 `class extends` 改为 `Proxy` + `Reflect.construct`。
+- [x] 健康探测只在 `app === 'purplemux'` 时判定健康，非 purplemux JSON 继续下一个候选。
+- [x] 新增 `electron/base-path.ts`，Electron 与服务端共用 basePath 校验；launcher 加 dev 守卫。
+- [x] 草稿缩略图重建前解码路径段，避免 `%20` 变成 `%2520`。
+- [x] `sw.js` 的 scope 先截掉 query / fragment。
+- [x] 运行相关测试、`tsup` Electron 构建、TypeScript 检查与改动文件 ESLint。
+- [x] 复核第三轮复审的 5 条意见（问题 37–40，1 条经核实不成立），写入规格。
+- [x] `electron/base-path.ts` 标记为待提交（`git add -N`）。
+- [x] WebSocket 相对地址按页面协议映射为 `ws:` / `wss:`。
+- [x] `post-build.js` 兼容带引号的 CSS `url()` 字体地址。
+- [x] `read-base-path.cjs` 改为箭头函数并复跑相关测试、类型检查与 ESLint。

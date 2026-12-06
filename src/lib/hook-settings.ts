@@ -20,7 +20,7 @@ const CODEX_HOOK_SCRIPT = path.join(BASE_DIR, 'codex-hook.sh');
 export const HOOK_SETTINGS_PATH = HOOKS_FILE;
 export const CODEX_HOOK_SCRIPT_PATH = CODEX_HOOK_SCRIPT;
 
-const HOOK_SCRIPT_CONTENT = `#!/bin/sh
+export const HOOK_SCRIPT_CONTENT = `#!/bin/sh
 EVENT="\${1:-poll}"
 PORT_FILE="$HOME/.purplemux/port"
 TOKEN_FILE="$HOME/.purplemux/cli-token"

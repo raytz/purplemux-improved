@@ -4,7 +4,7 @@ import path from 'path';
 import os from 'os';
 import http from 'http';
 import { createLogger } from '@/lib/logger';
-import { withBase } from '@/lib/base-path';
+import { getBasePath } from '@/lib/base-path';
 
 const log = createLogger('lock');
 
@@ -58,17 +58,17 @@ const isPidAlive = (pid: number): boolean => {
  * 那个文件此刻仍保存着运行实例的前缀。
  */
 const healthPaths = (): string[] => {
-  const prefixes = ['', withBase('/api/health')];
+  const prefixes = ['', getBasePath()];
   try {
     const persisted = fs.readFileSync(BASE_PATH_FILE, 'utf-8').trim();
     if (persisted) {
       const normalized = persisted.startsWith('/') ? persisted.replace(/\/+$/, '') : `/${persisted.replace(/\/+$/, '')}`;
-      prefixes.push(`${normalized}/api/health`);
+      prefixes.push(normalized);
     }
   } catch {
     // 文件不存在：没有额外候选
   }
-  return [...new Set(prefixes)];
+  return [...new Set(prefixes.map((prefix) => `${prefix}/api/health`))];
 };
 
 const checkHealth = (port: number): Promise<boolean> =>
@@ -83,10 +83,19 @@ const checkHealth = (port: number): Promise<boolean> =>
       resolve(healthy);
     };
     const tryPath = (index: number) => {
+      if (settled) return;
       if (index >= paths.length) {
         settle(false);
         return;
       }
+      // 每个请求单独记录是否已推进回退链：timeout 里 destroy 后还会触发 'error'，
+      // settled 只防重复 resolve，无法阻止回退链被推进两次。
+      let advanced = false;
+      const advance = () => {
+        if (advanced || settled) return;
+        advanced = true;
+        tryPath(index + 1);
+      };
       const req = http.get(`http://127.0.0.1:${port}${paths[index]}`, { timeout: 2000 }, (res) => {
         let body = '';
         res.on('data', (chunk: Buffer) => {
@@ -94,21 +103,20 @@ const checkHealth = (port: number): Promise<boolean> =>
         });
         res.on('end', () => {
           try {
-            const data = JSON.parse(body);
-            settle(data.app === 'purplemux');
+            if (JSON.parse(body).app === 'purplemux') {
+              settle(true);
+              return;
+            }
           } catch {
-            tryPath(index + 1);
+            // 不是 JSON：继续尝试下一个候选
           }
+          advance();
         });
       });
-      req.on('error', () => {
-        if (settled) return;
-        tryPath(index + 1);
-      });
+      req.on('error', advance);
       req.on('timeout', () => {
-        if (settled) return;
+        advance();
         req.destroy();
-        tryPath(index + 1);
       });
     };
     tryPath(0);

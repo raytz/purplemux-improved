@@ -11,13 +11,18 @@ self.addEventListener('activate', (e) => {
   e.waitUntil(self.clients.claim());
 });
 
-// 子路径部署时资源要带 basePath 前缀。用注册作用域做相对拼接，
-// 根部署下 scope 为 '/'，结果与原来的 '/xxx.png'、'/' 完全一致。
+// 子路径部署时资源要带 basePath 前缀。用注册作用域做相对拼接。
+// 真实浏览器里 scope 是绝对地址（https://host/purplemux/），剥掉 scheme+host
+// 后根部署得到 '/'，结果仍是原来的 '/xxx.png'、'/'；子路径下带前缀。
 // 这里不用 new URL：service worker 沙箱里 URL 是宿主全局，
 // 在只注入了 Response 的 vm 沙箱（见 notification-worker 测试）里并不存在。
 const scopePath = (relativePath) => {
   const scope = (self.registration && self.registration.scope) || '/';
-  const base = scope.endsWith('/') ? scope : `${scope}/`;
+  const pathOnly = scope.replace(/[?#].*$/, '');
+  const origin = pathOnly.match(/^[a-z][a-z0-9+.-]*:\/\/[^/]+/i);
+  let base = origin ? pathOnly.slice(origin[0].length) : pathOnly;
+  if (!base.startsWith('/')) base = `/${base}`;
+  if (!base.endsWith('/')) base = `${base}/`;
   return `${base}${relativePath}`;
 };
 

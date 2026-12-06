@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { buildUploadImageUrl, isUploadImageUrl } from '@/lib/upload-image-url';
+import { buildUploadImageUrl, isUploadImageUrl, uploadImageUrlFromAnyPrefix } from '@/lib/upload-image-url';
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -27,5 +27,20 @@ describe('upload image URLs', () => {
   it('does not treat a lookalike prefix as the sub-path', () => {
     vi.stubEnv('NEXT_PUBLIC_BASE_PATH', '/purplemux');
     expect(isUploadImageUrl('/purplemuxology/api/uploads/image.png')).toBe(false);
+  });
+
+  it('rebuilds drafts without double-encoding path segments', () => {
+    vi.stubEnv('NEXT_PUBLIC_BASE_PATH', '/purplemux');
+    expect(uploadImageUrlFromAnyPrefix('/purplemux/api/uploads/ws/tab/image%20name.png'))
+      .toBe('/purplemux/api/uploads/ws/tab/image%20name.png');
+    expect(uploadImageUrlFromAnyPrefix('/api/uploads/ws/tab/%E5%9B%BE.png'))
+      .toBe('/purplemux/api/uploads/ws/tab/%E5%9B%BE.png');
+  });
+
+  it('rebuilds drafts saved under a previous prefix', () => {
+    vi.stubEnv('NEXT_PUBLIC_BASE_PATH', '/purplemux');
+    expect(uploadImageUrlFromAnyPrefix('/old/api/uploads/ws/tab/image.png'))
+      .toBe('/purplemux/api/uploads/ws/tab/image.png');
+    expect(uploadImageUrlFromAnyPrefix('/purplemux/api/session-files/report.html')).toBeUndefined();
   });
 });
