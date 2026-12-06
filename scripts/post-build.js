@@ -29,6 +29,27 @@ for (const f of ['CLAUDE.md', 'AGENTS.md']) {
   }
 }
 
+// 子路径部署：CSS 里的 url(/fonts/...) 是写死的根路径，构建后补上 basePath
+const { readBasePath } = require('./read-base-path.cjs');
+const basePath = readBasePath(root);
+if (basePath) {
+  const walk = (dir) => fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const full = path.join(dir, e.name);
+    return e.isDirectory() ? walk(full) : (e.name.endsWith('.css') ? [full] : []);
+  }) : [];
+  let patched = 0;
+  for (const full of walk(path.join(root, '.next', 'static'))) {
+    const css = fs.readFileSync(full, 'utf8');
+    // 兼容 url(/fonts/...) 与 url("/fonts/...")、url('/fonts/...) 三种写法
+    const next = css.replace(/url\((['"]?)\/fonts\//g, (_match, quote) => `url(${quote}${basePath}/fonts/`);
+    if (next === css) continue;
+    fs.writeFileSync(full, next);
+    patched += 1;
+  }
+  console.log(`[post-build] CSS font paths prefixed with ${basePath} (${patched} files)`);
+}
+
+
 const copies = [
   { src: path.join(root, 'public'), dest: path.join(standalone, 'public') },
   { src: path.join(root, '.next', 'static'), dest: path.join(standalone, '.next', 'static') },

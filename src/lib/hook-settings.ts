@@ -4,6 +4,7 @@ import os from 'os';
 import { createLogger } from '@/lib/logger';
 import { STATUSLINE_SCRIPT_PATH, STATUSLINE_SCRIPT_CONTENT } from '@/lib/statusline-script';
 import { CLAUDE_LAUNCHER_FILENAME, CLAUDE_LAUNCHER_SCRIPT } from '@/lib/providers/claude/launcher';
+import { getBasePath } from '@/lib/base-path';
 
 const log = createLogger('hooks');
 const codexLog = createLogger('codex-hook');
@@ -11,6 +12,7 @@ const codexLog = createLogger('codex-hook');
 const BASE_DIR = path.join(os.homedir(), '.purplemux');
 const HOOKS_FILE = path.join(BASE_DIR, 'hooks.json');
 const PORT_FILE = path.join(BASE_DIR, 'port');
+const BASE_PATH_FILE = path.join(BASE_DIR, 'base-path');
 const HOOK_SCRIPT = path.join(BASE_DIR, 'status-hook.sh');
 const QUESTION_SCRIPT = path.join(BASE_DIR, 'question-hook.sh');
 const CODEX_HOOK_SCRIPT = path.join(BASE_DIR, 'codex-hook.sh');
@@ -18,14 +20,18 @@ const CODEX_HOOK_SCRIPT = path.join(BASE_DIR, 'codex-hook.sh');
 export const HOOK_SETTINGS_PATH = HOOKS_FILE;
 export const CODEX_HOOK_SCRIPT_PATH = CODEX_HOOK_SCRIPT;
 
-const HOOK_SCRIPT_CONTENT = `#!/bin/sh
+export const HOOK_SCRIPT_CONTENT = `#!/bin/sh
 EVENT="\${1:-poll}"
 PORT_FILE="$HOME/.purplemux/port"
 TOKEN_FILE="$HOME/.purplemux/cli-token"
+BASE_PATH_FILE="$HOME/.purplemux/base-path"
 [ -f "$PORT_FILE" ] || exit 0
 [ -f "$TOKEN_FILE" ] || exit 0
 PORT=$(cat "$PORT_FILE")
 TOKEN=$(cat "$TOKEN_FILE")
+# 子路径部署时接口路径要带前缀（服务端启动时写入本文件）
+BASE=""
+[ -f "$BASE_PATH_FILE" ] && BASE=$(cat "$BASE_PATH_FILE")
 SESSION=$(tmux display-message -p '#{session_name}' 2>/dev/null) || SESSION=""
 
 NOTIFICATION_TYPE=""
@@ -39,7 +45,7 @@ if [ -n "$NOTIFICATION_TYPE" ]; then
 fi
 PAYLOAD="\${PAYLOAD}}"
 
-curl -s -X POST -o /dev/null -H 'Content-Type: application/json' -H "x-pmux-token: \${TOKEN}" -d "$PAYLOAD" "http://localhost:\${PORT}/api/status/hook" 2>/dev/null
+curl -s -X POST -o /dev/null -H 'Content-Type: application/json' -H "x-pmux-token: \${TOKEN}" -d "$PAYLOAD" "http://localhost:\${PORT}\${BASE}/api/status/hook" 2>/dev/null
 exit 0
 `;
 
@@ -47,26 +53,33 @@ const CODEX_HOOK_SCRIPT_CONTENT = `#!/usr/bin/env bash
 set -u
 PORT_FILE="$HOME/.purplemux/port"
 TOKEN_FILE="$HOME/.purplemux/cli-token"
+BASE_PATH_FILE="$HOME/.purplemux/base-path"
 [ -f "$PORT_FILE" ] || exit 0
 [ -f "$TOKEN_FILE" ] || exit 0
 PORT=$(cat "$PORT_FILE")
 TOKEN=$(cat "$TOKEN_FILE")
+# 子路径部署时接口路径要带前缀（服务端启动时写入本文件）
+BASE=""
+[ -f "$BASE_PATH_FILE" ] && BASE=$(cat "$BASE_PATH_FILE")
 SESSION=$(tmux display-message -p -t "\${TMUX_PANE:?}" '#{session_name}' 2>/dev/null) || exit 0
 
 curl -sS -X POST -o /dev/null \\
   -H "x-pmux-token: \${TOKEN}" \\
   -H "Content-Type: application/json" \\
   --data-binary @- \\
-  "http://localhost:\${PORT}/api/status/hook?provider=codex&tmuxSession=\${SESSION}" 2>/dev/null || true
+  "http://localhost:\${PORT}\${BASE}/api/status/hook?provider=codex&tmuxSession=\${SESSION}" 2>/dev/null || true
 exit 0
 `;
 
 const QUESTION_SCRIPT_CONTENT = `#!/bin/sh
 PORT=$(cat "$HOME/.purplemux/port") || exit 0
 TOKEN=$(cat "$HOME/.purplemux/cli-token") || exit 0
+# 子路径部署时接口路径要带前缀（服务端启动时写入本文件）
+BASE=""
+[ -f "$HOME/.purplemux/base-path" ] && BASE=$(cat "$HOME/.purplemux/base-path")
 SESSION=$(tmux display-message -p -t "\${TMUX_PANE:?}" '#{session_name}') || exit 0
 exec curl --silent --fail --max-time 1800 -H "x-pmux-token: $TOKEN" -H "x-pmux-session: $SESSION" \\
-  -H 'Content-Type: application/json' --data-binary @- "http://127.0.0.1:$PORT/api/claude/question?hook=1"
+  -H 'Content-Type: application/json' --data-binary @- "http://127.0.0.1:$PORT$BASE/api/claude/question?hook=1"
 `;
 
 const hookEntry = (event: string, timeout = 3) => [
@@ -121,6 +134,8 @@ export const ensureHookSettings = async (port: number): Promise<IEnsureHookSetti
   await writeManagedScript(path.join(BASE_DIR, CLAUDE_LAUNCHER_FILENAME), CLAUDE_LAUNCHER_SCRIPT, 0o600);
 
   await fs.writeFile(PORT_FILE, String(port), { mode: 0o600 });
+  // 发布运行期 basePath：pmuxi CLI 与其它本地工具据此拼接子路径前缀。
+  await fs.writeFile(BASE_PATH_FILE, getBasePath(), { mode: 0o600 });
 
   await writeManagedScript(HOOK_SCRIPT, HOOK_SCRIPT_CONTENT, 0o755);
   await writeManagedScript(QUESTION_SCRIPT, QUESTION_SCRIPT_CONTENT, 0o700);
@@ -152,6 +167,11 @@ export const ensureHookSettings = async (port: number): Promise<IEnsureHookSetti
 export const removePortFile = async (): Promise<void> => {
   try {
     await fs.unlink(PORT_FILE);
+  } catch {
+    // already removed
+  }
+  try {
+    await fs.unlink(BASE_PATH_FILE);
   } catch {
     // already removed
   }

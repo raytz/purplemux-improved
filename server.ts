@@ -74,25 +74,26 @@ const handleWsUpgrade = (
   port: number,
 ) => {
   const url = new URL(request.url ?? '', `http://localhost:${port}`);
+  const pathname = stripBase(url.pathname);
 
-  if (url.pathname === '/api/terminal') {
+  if (pathname === '/api/terminal') {
     const sessionId = url.searchParams.get('session');
     wss.handleUpgrade(request, socket, head, (ws) => {
       wss.emit('connection', ws, request, sessionId);
     });
-  } else if (url.pathname === '/api/timeline') {
+  } else if (pathname === '/api/timeline') {
     timelineWss.handleUpgrade(request, socket, head, (ws) => {
       timelineWss.emit('connection', ws, request);
     });
-  } else if (url.pathname === '/api/sync') {
+  } else if (pathname === '/api/sync') {
     syncWss.handleUpgrade(request, socket, head, (ws) => {
       syncWss.emit('connection', ws);
     });
-  } else if (url.pathname === '/api/status') {
+  } else if (pathname === '/api/status') {
     statusWss.handleUpgrade(request, socket, head, (ws) => {
       statusWss.emit('connection', ws);
     });
-  } else if (url.pathname === '/api/install') {
+  } else if (pathname === '/api/install') {
     installWss.handleUpgrade(request, socket, head, (ws) => {
       installWss.emit('connection', ws, request);
     });
@@ -100,6 +101,70 @@ const handleWsUpgrade = (
 };
 
 const NO_AUTH_WS_PATHS = new Set(['/api/install']);
+
+// 站点挂到子路径时（basePath=/purplemux），Next 的页面/静态资源仍需要
+// 完整路径，但本文件里对 /api/* 与 /_next/* 的匹配必须用剥离前缀后的路径。
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { resolveBasePath } = require('./scripts/read-base-path.cjs') as {
+  resolveBasePath: (appDir?: string, options?: { useBuildArtifact?: boolean; artifactDir?: string }) => {
+    basePath: string;
+    baked: string | undefined;
+    configured: string;
+  };
+};
+
+/**
+ * 实际运行的应用目录：生产为安装目录（npm 包只发布 .next/standalone/），
+ * 开发为仓库根目录。全局命令的 cwd 不一定是安装目录，所以不能只看 process.cwd()。
+ *
+ * Electron 下配置文件在 asar 内、standalone 产物在 asar.unpacked，
+ * 因此两者可能不是同一个目录。
+ */
+const configDir = (): string => process.env.__PMUX_APP_DIR || process.cwd();
+const artifactDir = (): string =>
+  process.env.__PMUX_APP_DIR_UNPACKED || process.env.__PMUX_APP_DIR || process.cwd();
+
+/**
+ * basePath 由 Next 在构建期固化；运行期必须以「实际运行的构建产物」为准，
+ * 否则会出现「WebSocket 用新前缀、Next 页面路由用旧前缀」的错配。
+ *
+ * 开发期不读构建产物：Next 会重新读取 next.config，此时引用上一次构建的
+ * 产物反而会让前后端前缀不一致。
+ */
+const { basePath: BASE_PATH, baked, configured } = resolveBasePath(configDir(), {
+  useBuildArtifact: !dev,
+  artifactDir: artifactDir(),
+});
+if (!dev && baked === undefined) {
+  console.warn(
+    '[basePath] 未找到构建产物（.next/standalone/.next/required-server-files.json），' +
+      `运行期改用配置文件的 basePath（${configured || '(根路径)'}）；` +
+      '若页面路由前缀与此处不一致，请重新构建。',
+  );
+} else if (baked !== undefined && configured !== baked) {
+  console.warn(
+    `[basePath] 构建产物为 ${baked || '(根路径)'}，配置文件为 ${configured || '(根路径)'}；` +
+      'basePath 需重新构建才生效，运行期使用构建值。',
+  );
+}
+
+// 把运行期前缀写回环境变量：独立 tsup 打包的服务端模块（uploads-store 等）
+// 拿不到 Next 的构建期内联，只能读这个变量，从而与 Next 侧使用同一前缀。
+process.env.NEXT_PUBLIC_BASE_PATH = BASE_PATH;
+
+// 请求里的 pathname 是 percent-encoded 形态，BASE_PATH 可能是原始形态。
+// 两者都做一次归一化再比较，避免非 ASCII 前缀永不匹配。
+const encodedBasePath = BASE_PATH ? encodeURI(BASE_PATH) : '';
+
+const stripBase = (pathname: string): string => {
+  if (!BASE_PATH) return pathname;
+  const candidates = [BASE_PATH, encodedBasePath];
+  for (const base of candidates) {
+    if (pathname === base) return '/';
+    if (pathname.startsWith(`${base}/`)) return pathname.slice(base.length) || '/';
+  }
+  return pathname;
+};
 
 const shutdownWs = async () => {
   stopIdleTabReclamation();
@@ -241,13 +306,14 @@ const startDev = async (port: number, appDir: string, bindHost: string): Promise
       return;
     }
     const url = new URL(request.url ?? '', `http://localhost:${port}`);
+    const pathname = stripBase(url.pathname);
 
-    if (url.pathname.startsWith('/_next/')) {
+    if (pathname.startsWith('/_next/')) {
       upgrade(request, socket, head);
       return;
     }
 
-    if (NO_AUTH_WS_PATHS.has(url.pathname)) {
+    if (NO_AUTH_WS_PATHS.has(pathname)) {
       handleWsUpgrade(wsServers, request, socket, head, port);
       return;
     }
@@ -259,7 +325,7 @@ const startDev = async (port: number, appDir: string, bindHost: string): Promise
       return;
     }
 
-    if (WS_PATHS.has(url.pathname)) {
+    if (WS_PATHS.has(pathname)) {
       handleWsUpgrade(wsServers, request, socket, head, port);
     } else {
       upgrade(request, socket, head);
@@ -316,8 +382,9 @@ const startProd = async (port: number, appDir: string, bindHost: string): Promis
       return;
     }
     const url = new URL(request.url ?? '', `http://localhost:${port}`);
+    const pathname = stripBase(url.pathname);
 
-    if (NO_AUTH_WS_PATHS.has(url.pathname)) {
+    if (NO_AUTH_WS_PATHS.has(pathname)) {
       handleWsUpgrade(wsServers, request, socket, head, port);
       return;
     }
@@ -329,7 +396,7 @@ const startProd = async (port: number, appDir: string, bindHost: string): Promis
       return;
     }
 
-    if (WS_PATHS.has(url.pathname)) {
+    if (WS_PATHS.has(pathname)) {
       handleWsUpgrade(wsServers, request, socket, head, port);
     } else {
       proxyUpgrade(request, socket, head, internalPort);
@@ -434,7 +501,7 @@ export const start = async (opts?: IStartOptions): Promise<IStartResult> => {
   }
   console.log(`  \x1b[2m➜\x1b[0m  Mode:   \x1b[33m${mode}\x1b[0m`);
   const authStatus = !credentials
-    ? `\x1b[33mwaiting for onboarding\x1b[0m \x1b[2m(${urls[0]}/login)\x1b[0m`
+    ? `\x1b[33mwaiting for onboarding\x1b[0m \x1b[2m(${urls[0]}${BASE_PATH}/login)\x1b[0m`
     : credentials.init
       ? `\x1b[33minit password\x1b[0m \x1b[2m(onboarding required)\x1b[0m`
       : `\x1b[32mconfigured\x1b[0m`;

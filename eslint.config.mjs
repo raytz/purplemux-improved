@@ -26,6 +26,8 @@ const eslintConfig = defineConfig([
     "electron/**",
     "release/**",
     "scripts/**",
+    // 本地子路径部署验证用的临时产物
+    ".pmux-run/**",
     // Landing site (Eleventy / CJS, separate build)
     "landing-src/**",
     "eleventy.config.js",

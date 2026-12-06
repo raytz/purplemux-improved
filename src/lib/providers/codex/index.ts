@@ -138,9 +138,11 @@ const fetchArgsOnce = async (payload, signal) => {
   const port = readTrim(path.join(baseDir, 'port'));
   if (!port) throw new RetryableLaunchError('purplemux port file is missing');
   const token = readTrim(path.join(baseDir, 'cli-token'));
+  // 子路径部署时接口路径要带前缀（服务端启动时写入本文件），否则 404。
+  const base = readTrim(path.join(baseDir, 'base-path'));
   const headers = { 'content-type': 'application/json' };
   if (token) headers['x-pmux-token'] = token;
-  const res = await fetch(\`http://127.0.0.1:\${port}/api/codex/launch-args\`, {
+  const res = await fetch(\`http://127.0.0.1:\${port}\${base}/api/codex/launch-args\`, {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),

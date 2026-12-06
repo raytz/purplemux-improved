@@ -42,7 +42,12 @@ describe('Codex launcher startup lifecycle', () => {
   it('waits for the port file and starts only once with the current connection details', async () => {
     let ready = false;
     const fetch = vi.fn().mockResolvedValue(response());
-    const readFile = vi.fn((file: string) => ready ? (file.endsWith('/port') ? '9000' : 'new-token') : '');
+    const readFile = vi.fn((file: string) => {
+      if (!ready) return '';
+      if (file.endsWith('/port')) return '9000';
+      if (file.endsWith('/base-path')) return '';
+      return 'new-token';
+    });
     const result = launch(fetch, readFile);
     await vi.advanceTimersByTimeAsync(499);
     expect(fetch).not.toHaveBeenCalled();
@@ -57,6 +62,21 @@ describe('Codex launcher startup lifecycle', () => {
       stdio: 'inherit', env: { KEEP: 'configured' },
     });
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('prefixes the launch-args request when the server runs under a sub-path', async () => {
+    const fetch = vi.fn().mockResolvedValue(response());
+    const readFile = vi.fn((file: string) => {
+      if (file.endsWith('/port')) return '9000';
+      if (file.endsWith('/base-path')) return '/purplemux';
+      return 'new-token';
+    });
+    const result = launch(fetch, readFile);
+    await vi.advanceTimersByTimeAsync(1000);
+    await result.done;
+    expect(fetch).toHaveBeenCalledWith('http://127.0.0.1:9000/purplemux/api/codex/launch-args', expect.objectContaining({
+      headers: expect.objectContaining({ 'x-pmux-token': 'new-token' }),
+    }));
   });
 
   it.each([502, 503, 504])('retries network failure and HTTP %i before a successful launch', async (status) => {

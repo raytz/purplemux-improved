@@ -1,4 +1,5 @@
 import { prepareDesktopRuntime } from './desktop-runtime';
+import { readBakedBasePath } from './base-path';
 import { app, BrowserWindow, shell, Menu, ipcMain, session, screen, Notification, nativeTheme, dialog, autoUpdater as nativeUpdater, type IpcMainInvokeEvent } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import { createDesktopUpdater } from './app-updater';
@@ -28,6 +29,43 @@ const closeLocalBrowserBridge = async () => {
 
 const isDev = process.env.NODE_ENV === 'development';
 const devUrl = process.env.ELECTRON_DEV_URL;
+
+/**
+ * 子路径部署时站点挂在 basePath 下（Electron 打包的 standalone 产物同样固化了
+ * basePath）。窗口地址与健康检查都要带上前缀，否则会 404。
+ */
+const readBasePath = (): string => {
+  // 开发期不读构建产物：dev server 会重新读取 next.config，
+  // 引用上一次构建遗留的产物会用过期前缀访问 dev 服务器。
+  if (!app.isPackaged) return '';
+  const appDir = process.env.__PMUX_APP_DIR_UNPACKED || process.env.__PMUX_APP_DIR || process.cwd();
+  // 与服务端共用 URL 安全校验：服务端会忽略不合法的前缀并以根路径运行，
+  // 桌面端必须跟随，否则窗口地址与服务端实际挂载点不一致。
+  return readBakedBasePath(appDir);
+};
+let basePath = '';
+
+/**
+ * 健康检查的候选路径。
+ *
+ * 与 src/lib/lock.ts 的处理保持一致：除了「无前缀」和「本进程的前缀」，
+ * 还要探测服务端发布在 base-path 文件里的运行期前缀——
+ * 升级过程中运行中的服务器可能跑在另一个前缀下，
+ * 只探测单一前缀会漏掉它，导致桌面端以为没有可用服务而重复启动。
+ */
+const healthPaths = (): string[] => {
+  const prefixes = ['', basePath];
+  try {
+    const persisted = fs.readFileSync(path.join(CONFIG_DIR, 'base-path'), 'utf-8').trim();
+    if (persisted) {
+      prefixes.push(persisted.startsWith('/') ? persisted.replace(/\/+$/, '') : `/${persisted.replace(/\/+$/, '')}`);
+    }
+  } catch {
+    // 文件不存在：没有额外候选
+  }
+  return [...new Set(prefixes.map((prefix) => `${prefix}/api/health`))];
+};
+
 const desktopAutostart = createDesktopAutostart({
   platform: process.platform,
   packaged: app.isPackaged,
@@ -279,7 +317,7 @@ const setServerLaunchAgentEnabled = async (enabled: boolean): Promise<IServerLau
     if (!port) return;
     for (const win of takeoverWindows) {
       if (win.isDestroyed()) continue;
-      win.loadURL(`http://localhost:${port}`);
+      win.loadURL(`http://localhost:${port}${basePath}`);
       clearSplashHistory(win);
     }
   };
@@ -553,7 +591,8 @@ const resolveCurrentUrl = (): string | null => {
   const url = primary?.webContents.getURL();
   if (url && url !== 'about:blank' && !url.startsWith('data:')) return url;
   if (serverConfig.mode === 'remote' && serverConfig.remoteUrl) return serverConfig.remoteUrl;
-  if (localPort) return `http://localhost:${localPort}`;
+  // 子路径部署时窗口地址要带前缀，否则打开的是 404 页。
+  if (localPort) return `http://localhost:${localPort}${basePath}`;
   return null;
 };
 
@@ -584,7 +623,8 @@ const assertDesktopIdle = async () => {
   if (guard) return guard();
   if (!localPort) throw new Error('Cannot verify local server task state');
   const token = fs.readFileSync(path.join(CONFIG_DIR, 'cli-token'), 'utf8').trim();
-  const response = await fetch('http://127.0.0.1:' + localPort + '/api/app-update', {
+  // 子路径部署时接口路径要带前缀，否则 404 会让每次更新都误判「有任务在运行」。
+  const response = await fetch('http://127.0.0.1:' + localPort + basePath + '/api/app-update', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-purplemux-update': '1', 'x-pmux-token': token },
     body: JSON.stringify({ action: 'guard' }),
@@ -600,7 +640,7 @@ const setupAutoUpdater = () => {
     preferences: createDesktopUpdatePreferences({
       readSkippedVersion: async () => (await getDesktopWorkspaceStore()).getSkippedAppVersion('desktop'),
       saveSkippedVersion: async (version) => (await getDesktopWorkspaceStore()).saveSkippedAppVersion('desktop', version),
-    }, getExistingLocalServerPort, CONFIG_DIR),
+    }, getExistingLocalServerPort, CONFIG_DIR, () => basePath),
     prepareNative: process.platform === 'darwin' ? createNativeUpdatePreparation(nativeUpdater) : undefined,
     restart: async () => {
       installingUpdate = true;
@@ -723,25 +763,54 @@ interface IServerHealth {
 
 const getServerHealth = (port: number): Promise<IServerHealth | null> =>
   new Promise((resolve) => {
-    const req = http.get(`http://127.0.0.1:${port}/api/health`, { timeout: 1500 }, (res) => {
-      let body = '';
-      res.on('data', (chunk: Buffer) => {
-        body += chunk.toString('utf-8');
+    // 与 lock.ts 保持一致：依次尝试无前缀、本进程前缀、以及服务端发布的运行期前缀。
+    // 升级过程中运行中的服务器可能跑在另一个前缀下，只探测单一前缀会漏掉它，
+    // 导致桌面端误判「没有可用服务」而重复启动。
+    const paths = healthPaths();
+    let settled = false;
+    const settle = (health: IServerHealth | null) => {
+      if (settled) return;
+      settled = true;
+      resolve(health);
+    };
+    const tryPath = (index: number) => {
+      if (settled) return;
+      if (index >= paths.length) {
+        settle(null);
+        return;
+      }
+      // timeout 销毁请求后还会触发 'error'，两者只能推进一次回退链。
+      let advanced = false;
+      const advance = () => {
+        if (advanced || settled) return;
+        advanced = true;
+        tryPath(index + 1);
+      };
+      const req = http.get(`http://127.0.0.1:${port}${paths[index]}`, { timeout: 1500 }, (res) => {
+        let body = '';
+        res.on('data', (chunk: Buffer) => {
+          body += chunk.toString('utf-8');
+        });
+        res.on('end', () => {
+          try {
+            const data = JSON.parse(body) as IServerHealth;
+            if (data.app === 'purplemux') {
+              settle(data);
+              return;
+            }
+          } catch {
+            // 不是 JSON：继续尝试下一个候选
+          }
+          advance();
+        });
       });
-      res.on('end', () => {
-        try {
-          const data = JSON.parse(body) as IServerHealth;
-          resolve(data.app === 'purplemux' ? data : null);
-        } catch {
-          resolve(null);
-        }
+      req.on('error', advance);
+      req.on('timeout', () => {
+        advance();
+        req.destroy();
       });
-    });
-    req.on('error', () => resolve(null));
-    req.on('timeout', () => {
-      req.destroy();
-      resolve(null);
-    });
+    };
+    tryPath(0);
   });
 
 const getExistingLocalServerPort = async (): Promise<number | null> => {
@@ -897,7 +966,7 @@ const handleSwitchToLocal = async () => {
     const port = await getManagedServerPort() ?? await startLocalServer();
     localPort = port;
     await exposeLocalBrowserBridge();
-    const url = `http://localhost:${port}`;
+    const url = `http://localhost:${port}${basePath}`;
     for (const w of windows) w.loadURL(url);
   } catch (err) {
     console.error('[electron] Failed to start local server:', err);
@@ -1123,6 +1192,8 @@ const prepareLocalServerEnv = () => {
   const appPath = app.getAppPath();
   process.env.__PMUX_APP_DIR = isDev ? process.cwd() : appPath;
   process.env.__PMUX_APP_DIR_UNPACKED = isDev ? process.cwd() : appPath.replace('app.asar', 'app.asar.unpacked');
+  // 打包进来的 standalone 产物固化了 basePath，窗口地址必须带上同一前缀。
+  basePath = readBasePath();
 };
 
 // --- Bootstrap ---
@@ -1173,7 +1244,7 @@ const bootstrap = async () => {
     const port = existingPort ?? await startLocalServer();
     if (existingPort) localPort = existingPort;
     await exposeLocalBrowserBridge();
-    win.loadURL(`http://localhost:${port}`);
+    win.loadURL(`http://localhost:${port}${basePath}`);
     clearSplashHistory(win);
   }
 

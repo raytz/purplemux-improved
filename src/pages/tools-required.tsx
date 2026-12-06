@@ -12,6 +12,7 @@ import OpenAIIcon from '@/components/icons/openai-icon';
 import { useRuntimePreflight } from '@/hooks/use-runtime-preflight';
 import { isRuntimeOk } from '@/types/preflight';
 import type { IRuntimePreflightResult } from '@/types/preflight';
+import { isSafeInternalPath, withBase } from '@/lib/base-path';
 
 const getNextInstall = (
   status: IRuntimePreflightResult,
@@ -34,14 +35,15 @@ const getNextInstall = (
 const ToolsRequiredPage = () => {
   const t = useTranslations('toolsRequired');
   const router = useRouter();
-  const from = (router.query.from as string) || '/';
+  const from = isSafeInternalPath(router.query.from) ? router.query.from : '/';
   const { status, checking, recheck } = useRuntimePreflight();
   const [installTarget, setInstallTarget] = useState<{ command: string; label: string } | null>(null);
   const [codexGuideOpen, setCodexGuideOpen] = useState(false);
 
   useEffect(() => {
     if (status && isRuntimeOk(status)) {
-      window.location.href = from;
+      // from 来自服务端 resolvedUrl（不含 basePath），子路径部署时需要补前缀。
+      window.location.href = withBase(from);
     }
   }, [status, from]);
 
