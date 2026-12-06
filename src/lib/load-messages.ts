@@ -1,16 +1,13 @@
 import { getConfig } from '@/lib/config-store';
 import { MESSAGE_NAMESPACES } from '@/lib/message-namespaces';
+import { isSupportedLocale } from '@/lib/locales';
 import fs from 'fs/promises';
 import path from 'path';
 
 type TMessages = Record<string, Record<string, unknown>>;
 
-const VALID_LOCALES = new Set([
-  'en', 'ko', 'ja', 'zh-CN', 'es', 'de', 'fr', 'pt-BR', 'zh-TW', 'ru', 'tr',
-]);
-
 const resolveLocale = (locale: string | undefined): string =>
-  locale && VALID_LOCALES.has(locale) ? locale : 'en';
+  locale && isSupportedLocale(locale) ? locale : 'en';
 
 const messagesDir = path.join(process.cwd(), 'messages');
 

@@ -1,6 +1,6 @@
 import http, { type IncomingMessage, type ServerResponse } from 'http';
 import https from 'https';
-import type { Duplex } from 'stream';
+import { pipeline, type Duplex } from 'stream';
 import { WebSocket, WebSocketServer } from 'ws';
 import { createLogger } from '@/lib/logger';
 import {
@@ -71,13 +71,24 @@ const applyResponseHeaders = (
 
 const isTimeoutMessage = (message: string): boolean => message.includes('timeout');
 
+// A request-target can arrive in absolute form (`GET http://host/api/...`); only its
+// path and query may influence the upstream URL, never the host.
+const resolveRemoteTarget = (baseUrl: string, requestUrl: string | undefined): URL | null => {
+  try {
+    const parsed = new URL(requestUrl ?? '/', 'http://localhost');
+    return new URL(`${parsed.pathname}${parsed.search}`, baseUrl);
+  } catch {
+    return null;
+  }
+};
+
 export const proxyRemoteHttp = (
   req: IncomingMessage,
   res: ServerResponse,
   node: IRemoteNode,
 ): void => {
-  const target = new URL(req.url ?? '/', node.baseUrl);
-  if (!target.pathname.startsWith('/api/')) {
+  const target = resolveRemoteTarget(node.baseUrl, req.url);
+  if (!target || !target.pathname.startsWith('/api/')) {
     sendNodeError(res, nodeError('NODE_BAD_RESPONSE', 'Invalid remote API path'));
     return;
   }
@@ -124,7 +135,11 @@ export const proxyRemoteHttp = (
 
     applyResponseHeaders(proxyRes, res);
     res.writeHead(proxyRes.statusCode ?? 502);
-    proxyRes.pipe(res);
+    pipeline(proxyRes, res, (error) => {
+      if (!error) return;
+      log.warn(`response stream failed for node ${node.id} ${target.pathname}: ${error.message}`);
+      if (!res.destroyed) res.destroy();
+    });
   });
 
   proxyReq.on('error', (error) => {
@@ -163,8 +178,8 @@ export const proxyRemoteWebSocket = (
   head: Buffer,
   node: IRemoteNode,
 ): void => {
-  const target = new URL(request.url ?? '/', node.baseUrl);
-  if (!isRemoteProxyWsPath(target.pathname)) {
+  const target = resolveRemoteTarget(node.baseUrl, request.url);
+  if (!target || !isRemoteProxyWsPath(target.pathname)) {
     socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
     socket.destroy();
     return;

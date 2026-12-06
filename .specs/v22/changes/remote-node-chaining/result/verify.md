@@ -15,8 +15,8 @@
 | `pnpm tsc --noEmit` | 通过，退出码 0，无输出 |
 | `pnpm lint` | 通过，无 error/warning（仅 Browserslist 数据过期提示） |
 | `pnpm build` | 通过：Next.js 构建完成并输出路由表，post-build 步骤完成，tsup 打包 `dist/server.js` 成功（1.53 MB） |
-| `pnpm vitest run`（新增 7 个文件） | 通过：40 个用例全部通过 |
-| `pnpm test`（全量） | 未全绿：见下方说明 |
+| `pnpm vitest run`（新增 8 个文件） | 通过：49 个用例全部通过 |
+| `pnpm test`（全量） | 修复前有超时型波动（见下方说明）；修复后复跑全绿：263 个文件通过、2620 个用例通过 |
 
 ### 新增测试
 
@@ -24,13 +24,14 @@
 tests/unit/lib/remote-node-protocol.test.ts   路由判定、URL/名称/token 校验、公开投影不含 token
 tests/unit/lib/remote-nodes.test.ts           注册表增删改查、0600 写入、校验错误码、损坏文件备份
 tests/unit/lib/remote-node-client.test.ts     token 头、401/3xx/5xx/超时/传输失败/协议版本不兼容的映射
-tests/unit/lib/remote-node-overview.test.ts   本机概览、单节点失败隔离、概览缓存
+tests/unit/lib/remote-node-overview.test.ts   本机概览、单节点失败隔离、成功/失败结果缓存
+tests/unit/lib/remote-node-page.test.ts       远程首屏语言取本机 locale、离线时不伪造认证状态
 tests/unit/lib/remote-node-proxy.test.ts      代理注入 token、不转发 Cookie/Host、丢弃 Set-Cookie、401 映射、非 API 路径拒绝、不可达映射
 tests/unit/lib/remote-node-proxy-ws.test.ts   WS 代理注入 token、上游未就绪时的消息缓存、双向转发、断连传播、上游拒绝 token 时关闭
 tests/unit/api/nodes.test.ts                  列表不返回 token、创建/删除/404、Cache-Control: no-store
 ```
 
-结果：`Test Files 7 passed (7) / Tests 40 passed (40)`。
+结果：`Test Files 8 passed (8) / Tests 49 passed (49)`。
 
 ### 全量测试的失败情况
 
@@ -47,6 +48,8 @@ tests/unit/api/nodes.test.ts                  列表不返回 token、创建/删
 2. 单独运行时全部通过：`pnpm vitest run tests/unit/lib/terminal-write-queue.test.ts tests/unit/lib/terminal-keys-ui.test.ts` → `Test Files 2 passed (2) / Tests 18 passed (18)`，耗时 17.69s，单个用例已逼近 5s 默认超时。
 
 **未验证**：未在基线提交上运行全量测试，因此不能断言这两个用例在本次改动前一定通过；结论仅限于“失败与本需求改动的模块无关，且属于超时型失败”。
+
+修复之后（2026-12-06）的全量复跑为 `Test Files 263 passed | 2 skipped (265)`、`Tests 2620 passed | 15 skipped (2635)`，退出码 0，未再出现上述超时。
 
 为隔离本次新增的节点区请求，三个受影响的既有测试补充了 mock：
 
@@ -110,3 +113,57 @@ AUTH_PASSWORD=<A 的登录口令> node .specs/v22/changes/remote-node-chaining/r
 ### 清理
 
 验收结束后已停止 A、B 与 SSH 隧道，删除两侧 `/tmp/pmux-e2e`；dev-computer 上的源码副本 `~/pmux-e2e` 一并删除。该副本依赖安装与构建不影响全局 `purplemux-improved@0.5.19`。
+
+## 代码审查修复复验（2026-12-06）
+
+审查提出的 6 项确认问题已修复，修复明细见 [build.md](./build.md)。另有 4 项经核对判定不成立，未做改动：WS 代理不需要转发 `x-pmux-session`（仅 HTTP 端点读取该头）、远程模式下设置页作用于 B 属于既定代理语义、`socket.setTimeout` 会覆盖同一 socket 的超时而非累加、`peer-info` 的字段校验强于规格要求。
+
+| 检查 | 结果 |
+| --- | --- |
+| `pnpm tsc --noEmit` | 通过 |
+| `pnpm lint` | 通过（仅 Browserslist 数据过期提示） |
+| 远程节点相关 8 个测试文件 | 通过：49 个用例 |
+| `pnpm test`（全量） | 通过：263 个文件、2620 个用例 |
+| `pnpm build` | 通过：`dist/server.js` 1.53 MB |
+| dev-computer 重新同步源码并 `pnpm build` | 通过 |
+| 双实例验收脚本重跑（A 本机 ↔ B dev-computer） | 通过：26/26 |
+
+修复带来的行为变化：
+
+- 切换节点前会复查 B 的协议版本；不兼容时返回 `502 NODE_INCOMPATIBLE` 且不改变当前选择，节点不可达时仍允许切换以展示离线页。
+- 远程首屏的界面语言固定为 A 的本机 locale，翻译目录同样取 A。
+- 远程不可达时首屏不再呈现“未设置密码”的伪造状态。
+- 离线节点的概览结果进入 3 秒缓存，轮询不再每次等待 1.5 秒超时。
+- 测试连接在本机返回 401/500 时提示 HTTP 状态，不再误报为远程节点异常。
+- `remote-nodes.json` 读取失败（非 `ENOENT`）不再被缓存为空，且恢复可读前拒绝写入。
+
+## 第二轮代码审查修复复验（2026-12-06）
+
+第二轮审查提出 10 项，核对后修复 9 项；`401/403 → NODE_AUTH_FAILED` 一项按 `detail/api.md` 的既有约定判定不成立，未改动。修复明细见 [build.md](./build.md)。
+
+| 检查 | 结果 |
+| --- | --- |
+| `pnpm tsc --noEmit` | 通过 |
+| `pnpm lint` | 通过（仅 Browserslist 数据过期提示） |
+| 远程节点相关 11 个测试文件 | 通过：61 个用例 |
+| `pnpm test`（全量） | 通过：266 个文件、2632 个用例（15 个既有跳过） |
+| `pnpm build` | 通过：构建路由含 `/api/config/locale`，`dist/server.js` 1.53 MB |
+| dev-computer 重新同步源码并 `pnpm build` | 通过 |
+| 双实例验收脚本重跑（A 本机 ↔ B dev-computer） | 通过：39/39 |
+
+本次新增的实机检查：
+
+| 检查 | 结果 |
+| --- | --- |
+| `remote-nodes.json` 变为不可读时 `/api/nodes/active` 不清除 `pmux-node` Cookie | 通过 |
+| 概览中的远程节点名称保持 A 配置的 `dev-computer` | 通过 |
+| 远程模式下 `PATCH /api/config/locale` 写入 A（`ja`），B 保持 `en` | 通过 |
+| 远程 SSR 页面使用 A 的 locale（`ja`），代理的 `/api/config` 仍返回 B 配置 | 通过 |
+| 假旧版节点（`peer-info` 404）：测试连接与切换均报告 `NODE_INCOMPATIBLE` | 通过 |
+| 绝对形式 WS 握手（`GET http://<evil>/api/sync`）被转发到节点而非请求行中的主机 | 通过（evil 连接数 0，A 返回 101） |
+| 绝对形式 HTTP 请求不触达请求行中的主机 | 通过（evil 连接数 0） |
+| 删除活动节点返回 `Max-Age=0`，随后请求回退到 A 本机数据 | 通过 |
+
+未覆盖：删除后 toast 的实际视觉、RHF 表单的浏览器交互、xterm 交互与多标签一致性仍需浏览器验收；本轮只验证到接口、SSR 与协议层。
+
+验收结束后已停止 A、B 与 SSH 隧道，删除两侧隔离 HOME、源码副本与临时文件；dev-computer 的既有实例未受影响。

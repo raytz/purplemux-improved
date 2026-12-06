@@ -10,6 +10,8 @@
   "editNode": "Editar nodo",
   "deleteNode": "Eliminar nodo",
   "deleteNodeConfirm": "¿Eliminar este nodo? El token guardado también se eliminará.",
+  "deleteActiveNodeHint": "Este es el nodo activo. Al eliminarlo, este navegador volverá a la instancia local.",
+  "returnedToLocal": "Se eliminó el nodo activo. Se volvió a la instancia local.",
   "test": "Probar",
   "testSucceeded": "Conexión correcta",
   "name": "Nombre",
@@ -44,7 +46,8 @@
     "badResponse": "El nodo remoto devolvió una respuesta inesperada",
     "loadFailed": "No se pudieron cargar los nodos remotos",
     "saveFailed": "No se pudo guardar el nodo remoto",
-    "deleteFailed": "No se pudo eliminar el nodo remoto"
+    "deleteFailed": "No se pudo eliminar el nodo remoto",
+    "httpStatus": "Error en la solicitud (HTTP {status})"
   },
   "localOnlyNotice": "Esta sección se aplica solo a la instancia local."
 }

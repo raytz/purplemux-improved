@@ -10,6 +10,8 @@
   "editNode": "Düğümü düzenle",
   "deleteNode": "Düğümü sil",
   "deleteNodeConfirm": "Bu düğüm silinsin mi? Kayıtlı belirteç de silinir.",
+  "deleteActiveNodeHint": "Bu etkin düğüm. Silindiğinde bu tarayıcı yerel örneğe döner.",
+  "returnedToLocal": "Etkin düğüm silindi. Yerel örneğe dönüldü.",
   "test": "Test et",
   "testSucceeded": "Bağlantı başarılı",
   "name": "Ad",
@@ -44,7 +46,8 @@
     "badResponse": "Uzak düğüm beklenmeyen bir yanıt döndürdü",
     "loadFailed": "Uzak düğümler yüklenemedi",
     "saveFailed": "Uzak düğüm kaydedilemedi",
-    "deleteFailed": "Uzak düğüm silinemedi"
+    "deleteFailed": "Uzak düğüm silinemedi",
+    "httpStatus": "İstek başarısız (HTTP {status})"
   },
   "localOnlyNotice": "Bu bölüm yalnızca yerel örneğe uygulanır."
 }

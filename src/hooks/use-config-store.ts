@@ -7,6 +7,7 @@ import type { TToastPosition } from '@/lib/toast-position';
 import type { TGitAskProvider, TNoteSummaryProvider } from '@/lib/config-store';
 import { DEFAULT_LINE_HEIGHT } from '@/lib/terminal-line-height';
 import { AGENT_ENVIRONMENT_KEYS, type TAgentEnvironment } from '@/lib/agent-environment';
+import useRemoteNodeStore from '@/hooks/use-remote-node-store';
 
 export type { TToastPosition } from '@/lib/toast-position';
 export type { TGitAskProvider, TNoteSummaryProvider } from '@/lib/config-store';
@@ -253,7 +254,7 @@ const useConfigStore = create<IConfigState>((set, get) => ({
       toastPositionDesktop: data.toastPositionDesktop ?? DEFAULT_TOAST_POSITION_DESKTOP,
       toastPositionMobile: data.toastPositionMobile ?? DEFAULT_TOAST_POSITION_MOBILE,
       hasAuthPassword: data.hasAuthPassword ?? false,
-      locale: data.locale ?? 'en',
+      locale: useRemoteNodeStore.getState().activeNodeId !== null ? get().locale : data.locale ?? 'en',
       customCSS: data.customCSS ?? '',
       regionTypography: isValidRegionTypography(data.regionTypography) ? data.regionTypography : {},
       fontSize: data.fontSize ?? 'normal',
@@ -335,7 +336,13 @@ const useConfigStore = create<IConfigState>((set, get) => ({
 
   setLocale: (locale) => {
     set({ locale });
-    saveConfig({ locale });
+    fetch('/api/config/locale', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ locale }),
+    }).catch((err) => {
+      console.log(`[config-store] locale update failed: ${err instanceof Error ? err.message : err}`);
+    });
     if (typeof window !== 'undefined' && (window as unknown as Record<string, unknown>).electronAPI) {
       (window as unknown as { electronAPI: { setLocale: (l: string) => void } }).electronAPI.setLocale(locale);
     }

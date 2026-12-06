@@ -19,6 +19,8 @@
 | `src/lib/remote-node-overview.ts` | 本机与远程节点的只读概览聚合，远程侧 3 秒缓存、单节点失败不影响其他节点 |
 | `src/lib/remote-node-cookie.ts` | `pmux-node` Cookie 的读取与构造（HttpOnly/SameSite=Lax/Secure） |
 | `src/lib/remote-node-page.ts` | 远程模式下的服务端初始数据（工作区、配置、快速提示、侧边栏项）与失败回退 |
+| `src/lib/locales.ts` | 支持的语言代码与校验（消息加载与语言端点共用） |
+| `src/pages/api/config/locale.ts` | 本机语言持久化端点，远程模式下不参与代理 |
 | `src/pages/api/nodes/index.ts` | 节点列表与新增 |
 | `src/pages/api/nodes/[nodeId].ts` | 节点编辑与删除 |
 | `src/pages/api/nodes/[nodeId]/test.ts` | 测试连接 |
@@ -81,6 +83,37 @@
 | RN-10 | `BroadcastChannel` 同步 | 未覆盖（需浏览器多标签） |
 | RN-11 | 设置页分区隐藏 + 顶栏/侧边栏 | 未覆盖（需浏览器） |
 | RN-12 | 见 [verify.md](./verify.md) | 部分覆盖 |
+
+## 审查修复（2026-12-06）
+
+代码审查后修复以下问题，行为条款同步到 [spec.md](../spec.md) 与 [detail](./../detail/)：
+
+| 问题 | 修复 |
+| --- | --- |
+| `remote-nodes.json` 非 `ENOENT` 读取失败被缓存为空，下一次写入会用空列表覆盖已有节点与 token | `remote-nodes.ts` 失败结果不进入缓存；新增 `readWritableData`，文件恢复可读前拒绝写入 |
+| 远程节点离线时首屏 `initialConfig` 为空，设置页显示“未设置密码” | 失败路径返回本机 locale 与 `hasAuthPassword: true`，不伪造无密码状态 |
+| `POST /api/nodes/select` 未复查协议版本 | 设置 Cookie 前调用 `peer-info`；`NODE_INCOMPATIBLE` 返回 `502` 并保持原选择，不可达仍允许切换以展示离线页 |
+| 远程首页语言跟随 B 的 locale，与 A 提供的其他页面不一致 | 翻译目录与 `initialConfig.locale` 固定取 A 的本机 locale；删除 `IPeerInitialData.locale` |
+| 概览失败结果不缓存，离线节点每轮轮询都等待 1.5 秒 | 成功与失败结果都写入 3 秒缓存 |
+| 测试连接把 A 侧 401/500 误报为节点异常 | 非 2xx 时按错误码提示，否则提示 `errors.httpStatus`（新增 11 个语言文案） |
+
+回归测试：`tests/unit/lib/remote-node-page.test.ts` 新增；`remote-nodes`、`remote-node-overview`、`api/nodes` 补充失败读取、失败缓存与选择校验用例。
+
+## 审查修复（第二轮，2026-12-06）
+
+| 问题 | 修复 |
+| --- | --- |
+| 绝对形式请求行（`GET http://other/api/...`）会覆盖代理目标主机，WS 路径可把 B 的 token 发往任意地址 | HTTP/WS 共用 `resolveRemoteTarget`，只取 pathname/查询串拼到节点 `baseUrl`；新增绝对形式单测与双实例 WS 探针 |
+| `proxyRes.pipe(res)` 没有 error 处理，B 中途断开可触发未捕获异常 | 改用 `pipeline`，记录告警并销毁浏览器侧响应；新增上游中断单测 |
+| 远程概览优先采用 B 自报的 `name`，所有节点显示为 `Local` | 概览名称固定取 A 配置的节点名；新增单测与实机断言 |
+| `remote-nodes.json` 暂时不可读与节点不存在无法区分，导致 Cookie 被清除 | 新增 `lookupRemoteNode` 返回 `readable`；首页 SSR 与 `/api/nodes/active` 仅在确认不存在时清理 Cookie |
+| 删除活动节点后页面仍渲染 B 的数据，且无返回本机提示 | 删除活动节点后设置一次性提示标记并立即重载；确认框增加“将返回本机”提示；新增 11 个语言文案 |
+| 运行期 B 的配置同步会把界面语言改成 B 的 locale；远程模式下切换语言会写入 B | `hydrate` 在远程模式忽略 `locale`；`setLocale` 改走本机专属 `/api/config/locale`，不参与代理 |
+| 缺少 `peer-info` 的旧版实例（404）仍允许切换 | 404 映射为 `NODE_INCOMPATIBLE`；`select` 因此拒绝切换，测试连接同样报告不兼容 |
+| 节点切换失败后遗留 sessionStorage 中的待打开工作区 | 失败路径清理 pending workspace；新增回归测试 |
+| 节点表单用多个 `useState` 管理字段，违反项目表单约定 | 改为 `react-hook-form` + `zod`，本地校验名称、Base URL 与 token |
+
+新增测试：`remote-node-locale`（远程模式不覆盖 locale、本机端点持久化）、`remote-node-selection`（失败清理 pending）、`api/config-locale`；代理、客户端、注册表与协议测试补充对应断言。
 
 ## 未完成项
 

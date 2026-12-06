@@ -10,6 +10,8 @@
   "editNode": "編輯節點",
   "deleteNode": "刪除節點",
   "deleteNodeConfirm": "確定刪除此節點？已儲存的 token 也會一併刪除。",
+  "deleteActiveNodeHint": "這是目前的作用中節點，刪除後此瀏覽器將回到本機執行個體。",
+  "returnedToLocal": "作用中節點已刪除，已回到本機執行個體。",
   "test": "測試",
   "testSucceeded": "連線成功",
   "name": "名稱",
@@ -44,7 +46,8 @@
     "badResponse": "遠端節點回傳了預期外的回應",
     "loadFailed": "載入遠端節點失敗",
     "saveFailed": "儲存遠端節點失敗",
-    "deleteFailed": "刪除遠端節點失敗"
+    "deleteFailed": "刪除遠端節點失敗",
+    "httpStatus": "請求失敗（HTTP {status}）"
   },
   "localOnlyNotice": "此設定僅作用於本機執行個體。"
 }

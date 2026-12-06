@@ -62,6 +62,7 @@ describe('remote node protocol', () => {
     expect(isLocalOnlyApiPath('/api/tailscale/status')).toBe(true);
     expect(isLocalOnlyApiPath('/api/cli/tabs')).toBe(true);
     expect(isLocalOnlyApiPath('/api/health')).toBe(true);
+    expect(isLocalOnlyApiPath('/api/config/locale')).toBe(true);
     expect(isLocalOnlyApiPath('/api/workspace')).toBe(false);
     expect(isLocalOnlyApiPath('/api/config')).toBe(false);
   });

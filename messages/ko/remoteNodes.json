@@ -10,6 +10,8 @@
   "editNode": "노드 편집",
   "deleteNode": "노드 삭제",
   "deleteNodeConfirm": "이 노드를 삭제할까요? 저장된 토큰도 함께 삭제됩니다.",
+  "deleteActiveNodeHint": "현재 활성 노드입니다. 삭제하면 이 브라우저는 로컬 인스턴스로 돌아갑니다.",
+  "returnedToLocal": "활성 노드가 삭제되어 로컬 인스턴스로 돌아왔습니다.",
   "test": "테스트",
   "testSucceeded": "연결에 성공했습니다",
   "name": "이름",
@@ -44,7 +46,8 @@
     "badResponse": "원격 노드가 예상치 못한 응답을 반환했습니다",
     "loadFailed": "원격 노드를 불러오지 못했습니다",
     "saveFailed": "원격 노드를 저장하지 못했습니다",
-    "deleteFailed": "원격 노드를 삭제하지 못했습니다"
+    "deleteFailed": "원격 노드를 삭제하지 못했습니다",
+    "httpStatus": "요청 실패 (HTTP {status})"
   },
   "localOnlyNotice": "이 항목은 로컬 인스턴스에만 적용됩니다."
 }

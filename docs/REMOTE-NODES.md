@@ -99,7 +99,9 @@ Response headers returned to the browser:
 
 While a remote node is active:
 
-- The server-side render of `/` loads B's workspaces, config, quick prompts and sidebar items through the proxy, using B's locale for the translation catalog. A failure yields an empty workspace plus a `remoteError` — the local workspaces are never shown in place of the remote ones.
+- The server-side render of `/` loads B's workspaces, config, quick prompts and sidebar items through the proxy, using A's own locale for the translation catalog. B's config only affects appearance settings; runtime config sync from B never changes A's UI language. Changing the language while a node is active persists to A through the local-only `/api/config/locale` endpoint. A failure yields an empty workspace plus a `remoteError` — the local workspaces are never shown in place of the remote ones.
+- Node names in the aggregated overview come from A's configuration, not from B's self-reported `name` (every instance reports itself as `Local`).
+- Deleting the active node returns the page to the local instance and shows a notice. A temporarily unreadable registry does not clear the selection; only a node that is confirmed absent is removed from the cookie.
 - Local-only capabilities are hidden or disabled: app updates, Tailscale, network access scope, web push subscriptions, "open in editor" and the Electron browser panel. Node management always applies to the local registry.
 - Web push stays with each instance; B's notifications are not forwarded to A's push subscriptions.
 - Logging out of A logs out of A only; there is no way to log out of B from A.
@@ -123,4 +125,5 @@ While a remote node is active:
 | `src/lib/remote-node-cookie.ts` | `pmux-node` cookie helpers. |
 | `src/lib/remote-node-page.ts` | Server-side initial data for the remote mode. |
 | `src/pages/api/nodes/**` | Node management endpoints. |
+| `src/pages/api/config/locale.ts` | Local-only locale persistence used in remote mode. |
 | `server.ts` | Routing of HTTP and WebSocket requests to the active node. |

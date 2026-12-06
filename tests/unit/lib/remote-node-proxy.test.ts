@@ -1,4 +1,4 @@
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/logger', () => ({
@@ -17,8 +17,11 @@ interface IRecorded {
 
 const recorded: IRecorded[] = [];
 let upstream: Server;
+let evil: Server;
 let gateway: Server;
 let upstreamPort = 0;
+let evilPort = 0;
+let evilHits = 0;
 let gatewayPort = 0;
 let upstreamStatus = 200;
 let upstreamHeaders: Record<string, string> = {};
@@ -34,6 +37,12 @@ const node = (): IRemoteNode => ({
 
 beforeAll(async () => {
   upstream = createServer((req: IncomingMessage, res: ServerResponse) => {
+    if (req.url === '/api/abort') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.write('{"partial":');
+      setTimeout(() => res.destroy(), 10);
+      return;
+    }
     const chunks: Buffer[] = [];
     req.on('data', (chunk) => chunks.push(chunk as Buffer));
     req.on('end', () => {
@@ -50,6 +59,13 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
   upstreamPort = (upstream.address() as { port: number }).port;
 
+  evil = createServer((_req, res) => {
+    evilHits += 1;
+    res.end('evil');
+  });
+  await new Promise<void>((resolve) => evil.listen(0, '127.0.0.1', resolve));
+  evilPort = (evil.address() as { port: number }).port;
+
   gateway = createServer((req, res) => proxyRemoteHttp(req, res, node()));
   await new Promise<void>((resolve) => gateway.listen(0, '127.0.0.1', resolve));
   gatewayPort = (gateway.address() as { port: number }).port;
@@ -57,6 +73,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   recorded.length = 0;
+  evilHits = 0;
   upstreamStatus = 200;
   upstreamHeaders = {};
 });
@@ -64,9 +81,26 @@ beforeEach(() => {
 afterAll(async () => {
   await new Promise<void>((resolve) => gateway.close(() => resolve()));
   await new Promise<void>((resolve) => upstream.close(() => resolve()));
+  await new Promise<void>((resolve) => evil.close(() => resolve()));
 });
 
 const gatewayUrl = (path: string) => `http://127.0.0.1:${gatewayPort}${path}`;
+
+const absoluteRequest = (target: string) =>
+  new Promise<number>((resolve, reject) => {
+    const request = httpRequest({
+      host: '127.0.0.1',
+      port: gatewayPort,
+      path: target,
+      method: 'GET',
+      headers: { host: `127.0.0.1:${gatewayPort}` },
+    }, (response) => {
+      response.resume();
+      response.on('end', () => resolve(response.statusCode ?? 0));
+    });
+    request.on('error', reject);
+    request.end();
+  });
 
 describe('remote http proxy', () => {
   it('injects the node token and never forwards the browser cookie or host', async () => {
@@ -109,6 +143,21 @@ describe('remote http proxy', () => {
     expect(response.status).toBe(502);
     expect(await response.json()).toMatchObject({ code: 'NODE_BAD_RESPONSE' });
     expect(recorded).toHaveLength(0);
+  });
+
+  it('ignores the host of an absolute-form request target', async () => {
+    const status = await absoluteRequest(`http://127.0.0.1:${evilPort}/api/workspace?a=1`);
+
+    expect(status).toBe(200);
+    expect(evilHits).toBe(0);
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0].url).toBe('/api/workspace?a=1');
+    expect(recorded[0].headers['x-pmux-token']).toBe('remote-secret');
+  });
+
+  it('closes the client response when the upstream stream breaks', async () => {
+    const response = await fetch(gatewayUrl('/api/abort'));
+    await expect(response.text()).rejects.toThrow();
   });
 
   it('reports an unreachable node when the upstream is closed', async () => {

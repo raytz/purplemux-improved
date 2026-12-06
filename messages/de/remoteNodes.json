@@ -10,6 +10,8 @@
   "editNode": "Knoten bearbeiten",
   "deleteNode": "Knoten löschen",
   "deleteNodeConfirm": "Diesen Knoten löschen? Der gespeicherte Token wird ebenfalls gelöscht.",
+  "deleteActiveNodeHint": "Dies ist der aktive Knoten. Beim Löschen kehrt dieser Browser zur lokalen Instanz zurück.",
+  "returnedToLocal": "Der aktive Knoten wurde gelöscht. Zurück zur lokalen Instanz.",
   "test": "Testen",
   "testSucceeded": "Verbindung erfolgreich",
   "name": "Name",
@@ -44,7 +46,8 @@
     "badResponse": "Remote-Knoten hat eine unerwartete Antwort geliefert",
     "loadFailed": "Remote-Knoten konnten nicht geladen werden",
     "saveFailed": "Remote-Knoten konnte nicht gespeichert werden",
-    "deleteFailed": "Remote-Knoten konnte nicht gelöscht werden"
+    "deleteFailed": "Remote-Knoten konnte nicht gelöscht werden",
+    "httpStatus": "Anfrage fehlgeschlagen (HTTP {status})"
   },
   "localOnlyNotice": "Dieser Abschnitt gilt nur für die lokale Instanz."
 }

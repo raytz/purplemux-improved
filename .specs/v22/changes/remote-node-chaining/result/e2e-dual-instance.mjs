@@ -2,9 +2,15 @@
 // Usage:
 //   A_URL=http://127.0.0.1:<A_PORT> B_URL=http://127.0.0.1:<TUNNEL_PORT> \
 //   A_TOKEN=$(cat <A_HOME>/.purplemux/cli-token) B_TOKEN=<B cli token> \
-//   AUTH_PASSWORD=<plain password configured on A> node e2e-dual-instance.mjs
+//   AUTH_PASSWORD=<plain password configured on A> [A_HOME=<isolated A home>] \
+//   node e2e-dual-instance.mjs
 // A and B must run the same build. B may be reached through `ssh -L`.
 
+import { createServer as createHttpServer, request as httpRequest } from 'node:http';
+import { Socket } from 'node:net';
+import { randomBytes } from 'node:crypto';
+import { chmod } from 'node:fs/promises';
+import path from 'node:path';
 import { WebSocket } from 'ws';
 
 const A_URL = process.env.A_URL;
@@ -12,11 +18,16 @@ const B_URL = process.env.B_URL;
 const A_TOKEN = process.env.A_TOKEN;
 const B_TOKEN = process.env.B_TOKEN;
 const AUTH_PASSWORD = process.env.AUTH_PASSWORD;
+const A_HOME = process.env.A_HOME;
 
 if (!A_URL || !B_URL || !A_TOKEN || !B_TOKEN || !AUTH_PASSWORD) {
   console.error('missing env: A_URL B_URL A_TOKEN B_TOKEN AUTH_PASSWORD');
   process.exit(2);
 }
+
+const aOrigin = new URL(A_URL);
+const A_HOST = aOrigin.hostname;
+const A_PORT = Number(aOrigin.port || 80);
 
 const results = [];
 const check = (name, ok, detail = '') => {
@@ -64,7 +75,62 @@ const waitForAnyFrame = (ws, timeoutMs) => new Promise((resolve) => {
   ws.on('message', onMessage);
 });
 
+const listen = (server) => new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
+
+const rawUpgrade = (requestTarget, cookie, holdMs = 0) => new Promise((resolve, reject) => {
+  const client = new Socket();
+  let data = '';
+  const timer = setTimeout(() => { client.destroy(); resolve(data); }, 10000);
+  client.on('connect', () => {
+    const key = randomBytes(16).toString('base64');
+    client.write(
+      `GET ${requestTarget} HTTP/1.1\r\nHost: ${A_HOST}:${A_PORT}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
+      `Sec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\nCookie: ${cookie}\r\n\r\n`,
+    );
+  });
+  client.on('data', (chunk) => {
+    data += chunk.toString('latin1');
+    if (!data.includes('\r\n\r\n')) return;
+    clearTimeout(timer);
+    const finish = () => { client.destroy(); resolve(data); };
+    if (holdMs) setTimeout(finish, holdMs);
+    else finish();
+  });
+  client.on('error', (error) => { clearTimeout(timer); reject(error); });
+  client.connect(A_PORT, A_HOST);
+});
+
+const rawHttpGet = (requestTarget, cookie) => new Promise((resolve, reject) => {
+  const request = httpRequest({
+    host: A_HOST,
+    port: A_PORT,
+    path: requestTarget,
+    method: 'GET',
+    headers: { host: `${A_HOST}:${A_PORT}`, cookie },
+  }, (response) => {
+    response.resume();
+    response.on('end', () => resolve(response.statusCode ?? 0));
+  });
+  request.on('error', reject);
+  request.end();
+});
+
 const main = async () => {
+  if (A_HOME) {
+    const registry = path.join(A_HOME, '.purplemux', 'remote-nodes.json');
+    await chmod(registry, 0o000);
+    try {
+      const unreadable = await request(A_URL, '/api/nodes/active', { token: A_TOKEN, cookie: 'pmux-node=node_stale000000' });
+      check(
+        'unreadable registry keeps the node cookie',
+        unreadable.status === 200 && unreadable.json?.nodeId === null && !unreadable.setCookies.some((c) => c.startsWith('pmux-node=;')),
+        `${unreadable.status} ${unreadable.text} ${unreadable.setCookies.join(' | ')}`,
+      );
+    } finally {
+      await chmod(registry, 0o600);
+    }
+  }
+
   const existing = await request(A_URL, '/api/nodes', { token: A_TOKEN });
   for (const n of existing.json?.nodes ?? []) {
     await request(A_URL, `/api/nodes/${n.id}`, { method: 'DELETE', token: A_TOKEN });
@@ -109,6 +175,7 @@ const main = async () => {
   const overview = await request(A_URL, '/api/nodes/overview', { token: A_TOKEN });
   const remote = overview.json?.nodes?.find((n) => n.id === nodeId);
   check('overview reports node online', overview.status === 200 && remote?.online === true, JSON.stringify(remote));
+  check('overview keeps the configured node name', remote?.name === 'dev-computer', String(remote?.name));
   check('overview counts B workspaces', Array.isArray(remote?.workspaces) && remote.workspaces.length >= 1, JSON.stringify(remote?.workspaces));
 
   const login = await request(A_URL, '/api/auth/login', { method: 'POST', body: { password: AUTH_PASSWORD } });
@@ -118,6 +185,49 @@ const main = async () => {
   const page = await request(A_URL, '/', { cookie: `${sessionCookie}; ${nodeCookie}` });
   check('SSR page loads with B workspace data', page.status === 200 && page.text.includes('e2e-created'), `status=${page.status}`);
   check('SSR page never embeds B token', !page.text.includes(B_TOKEN));
+
+  await request(A_URL, '/api/config', { method: 'PATCH', token: A_TOKEN, body: { locale: 'zh-CN' } });
+  await request(B_URL, '/api/config', { method: 'PATCH', token: B_TOKEN, body: { locale: 'en' } });
+  const localePatch = await request(A_URL, '/api/config/locale', { method: 'PATCH', token: A_TOKEN, cookie: nodeCookie, body: { locale: 'ja' } });
+  check('locale change is accepted while a node is active', localePatch.status === 200 && localePatch.json?.locale === 'ja', `${localePatch.status} ${localePatch.text}`);
+  const aConfig = await request(A_URL, '/api/config', { token: A_TOKEN });
+  check('locale change persists to A', aConfig.json?.locale === 'ja', String(aConfig.json?.locale));
+  const bConfig = await request(B_URL, '/api/config', { token: B_TOKEN });
+  check('locale change does not write B', bConfig.json?.locale === 'en', String(bConfig.json?.locale));
+  const proxiedConfig = await request(A_URL, '/api/config', { token: A_TOKEN, cookie: nodeCookie });
+  check('proxied config still returns B config', proxiedConfig.json?.locale === 'en', String(proxiedConfig.json?.locale));
+  const pageJa = await request(A_URL, '/', { cookie: `${sessionCookie}; ${nodeCookie}` });
+  check('SSR remote page uses A locale', pageJa.text.includes('"locale":"ja"'), `status=${pageJa.status}`);
+
+  const legacyServer = createHttpServer((_req, res) => {
+    res.statusCode = 404;
+    res.end('not found');
+  });
+  const legacyPort = await listen(legacyServer);
+  try {
+    const legacy = await request(A_URL, '/api/nodes', {
+      method: 'POST',
+      token: A_TOKEN,
+      body: { name: 'legacy', baseUrl: `http://127.0.0.1:${legacyPort}`, token: 'legacy-token' },
+    });
+    const legacyId = legacy.json?.node?.id;
+    const legacyTest = await request(A_URL, `/api/nodes/${legacyId}/test`, { method: 'POST', token: A_TOKEN });
+    check(
+      'peer without peer-info reports incompatible',
+      legacyTest.status === 200 && legacyTest.json?.ok === false && legacyTest.json?.error?.code === 'NODE_INCOMPATIBLE',
+      JSON.stringify(legacyTest.json),
+    );
+    const legacySelect = await request(A_URL, '/api/nodes/select', { method: 'POST', token: A_TOKEN, body: { nodeId: legacyId } });
+    check(
+      'peer without peer-info cannot be selected',
+      legacySelect.status === 502 && legacySelect.json?.code === 'NODE_INCOMPATIBLE' && !legacySelect.setCookies.some((c) => c.startsWith('pmux-node=')),
+      `${legacySelect.status} ${legacySelect.text}`,
+    );
+    await request(A_URL, `/api/nodes/${legacyId}`, { method: 'DELETE', token: A_TOKEN });
+  } finally {
+    legacyServer.closeAllConnections?.();
+    await new Promise((resolve) => legacyServer.close(resolve));
+  }
 
   const unauth = await request(A_URL, '/api/workspace', { cookie: nodeCookie });
   check('proxied request without A auth is rejected', unauth.status === 401 && unauth.json?.code === 'UNAUTHORIZED', `${unauth.status} ${unauth.text}`);
@@ -139,6 +249,36 @@ const main = async () => {
   const stalePage = await request(A_URL, '/', { cookie: `${sessionCookie}; pmux-node=node_unknown00000` });
   check('stale node cookie is cleared on SSR', stalePage.status === 200 && stalePage.setCookies.some((c) => c.startsWith('pmux-node=;') && c.includes('Max-Age=0')), stalePage.setCookies.join(' | '));
 
+  let evilConnections = 0;
+  const evilServer = createHttpServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    res.end('evil');
+  });
+  evilServer.on('connection', () => { evilConnections += 1; });
+  const evilPort = await listen(evilServer);
+  try {
+    const upgradeResponse = await rawUpgrade(
+      `http://127.0.0.1:${evilPort}/api/sync`,
+      `${sessionCookie}; ${nodeCookie}`,
+      1000,
+    );
+    const httpStatus = await rawHttpGet(`http://127.0.0.1:${evilPort}/api/workspace`, `${sessionCookie}; ${nodeCookie}`);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    check(
+      'absolute-form websocket target keeps the node host',
+      upgradeResponse.includes('101') && evilConnections === 0,
+      `status=${upgradeResponse.split('\r\n')[0]} evil=${evilConnections}`,
+    );
+    check(
+      'absolute-form HTTP target never reaches the request host',
+      evilConnections === 0,
+      `status=${httpStatus} evil=${evilConnections}`,
+    );
+  } finally {
+    evilServer.closeAllConnections?.();
+    await new Promise((resolve) => evilServer.close(resolve));
+  }
+
   let ws;
   try {
     ws = await wsConnect(`ws://${new URL(A_URL).host}/api/terminal?cols=100&rows=30`, { cookie: nodeCookie, 'x-pmux-token': A_TOKEN });
@@ -156,6 +296,19 @@ const main = async () => {
   } finally {
     if (ws) ws.close();
   }
+
+  const deletedNode = await request(A_URL, `/api/nodes/${nodeId}`, { method: 'DELETE', token: A_TOKEN, cookie: nodeCookie });
+  check(
+    'deleting the active node clears its cookie',
+    deletedNode.status === 200 && deletedNode.setCookies.some((c) => c.startsWith('pmux-node=;') && c.includes('Max-Age=0')),
+    deletedNode.setCookies.join(' | '),
+  );
+  const afterDelete = await request(A_URL, '/api/workspace', { token: A_TOKEN, cookie: nodeCookie });
+  check(
+    'deleted active node falls back to A',
+    afterDelete.status === 200 && !afterDelete.text.includes('e2e-created'),
+    `status=${afterDelete.status}`,
+  );
 
   const failed = results.filter((r) => !r.ok);
   console.log(`\nRESULT ${results.length - failed.length}/${results.length} passed`);

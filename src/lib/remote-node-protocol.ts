@@ -170,6 +170,7 @@ const LOCAL_ONLY_API_EXACT = new Set([
   '/api/cli',
   '/api/status/hook',
   '/api/status/statusline',
+  '/api/config/locale',
 ]);
 
 const LOCAL_ONLY_API_PREFIXES = [
