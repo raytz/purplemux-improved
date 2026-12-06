@@ -11,3 +11,12 @@
 - 单独重跑 `pnpm exec vitest run --maxWorkers=1`：256 文件通过、1 文件跳过；2608 项通过、14 项跳过，退出 0，耗时 276.77 秒。日志位于 `/tmp/purplemux-v0.5.20-unit-retry.log`。
 - 构建、静态检查、CLI 与本地安装日志位于 `/tmp/purplemux-v0.5.20-{build,lint,types,cli,global-install}.log`；package.json 结构化比较仅版本变化，锁文件无新增差异。
 - 未执行浏览器或桌面实机验收；本地构建安装与 CLI 检查不代表当前服务已切换或完整交互验收。
+
+## 远端发布与包验证
+
+- 发布提交 `043479878a6f0c35ed64b5e6cd8b19da155d7e5a`；附注标签对象 `d102eba1afda8f39f10f24ebdfd9020f3cda206f` 解引用为发布提交。
+- [Actions 47683156069](https://github.com/stirp/purplemux-improved/actions/runs/47683156069) 的 check、publish-npm 和 github-release 均成功；远端单元测试 2600 项通过、15 项跳过，CLI 测试 160 项通过。
+- [GitHub Release v0.5.20](https://github.com/stirp/purplemux-improved/releases/tag/v0.5.20) 已公开，非草稿、非预发布。
+- 官方 registry 和本机 npm 镜像均返回 latest 0.5.20，官方元数据的 gitHead 与发布提交一致。镜像获取的 tarball SHA-512 与官方 dist.integrity 一致；包共 1311 项，必要文件、Node 要求、Koffi 与依赖分类、两个 CLI 的帮助及离线 Skill 共四项检查通过。
+- 直接从官方 registry 下载时多次遇到 TLS EOF 或 ECONNRESET；上述包内容检查使用镜像 tarball 和官方元数据校验，不声称直接从官方源下载成功。镜像 tarball 位于 `/tmp/purplemux-v0.5.20-official/purplemux-improved-0.5.20.tgz`，名称中的 official 为本机目录命名，并非下载源。
+- 没有进行服务重启、浏览器或桌面实机验收。仍在运行的服务保持 0.5.19，全局 CLI 安装为 0.5.20。
