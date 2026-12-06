@@ -27,6 +27,21 @@ describe('attachment drafts', () => {
     expect(() => saveAttachmentDraft('tab', [])).not.toThrow();
   });
 
+  it('restores valid drafts on both sides of malformed entries', () => {
+    vi.stubEnv('NEXT_PUBLIC_BASE_PATH', '/purplemux');
+    const current = { id: '1', path: '/uploads/a.png', filename: 'a.png', thumbnail: '/purplemux/api/uploads/a.png?v=2' };
+    const previous = { id: '2', path: '/uploads/b c.png', filename: 'b c.png', thumbnail: '/old/api/uploads/b%20c.png?v=2#part' };
+    const entries = [
+      current, null, 12, 'text', {}, { ...current, thumbnail: 5 }, { ...current, id: null },
+      { thumbnail: previous.thumbnail }, { ...previous, path: false }, { ...previous, filename: null },
+      { ...previous, thumbnail: '/old/api/uploads/\ud800.png' }, previous,
+    ];
+    vi.stubGlobal('localStorage', { getItem: () => JSON.stringify(entries) });
+    expect(loadAttachmentDraft('tab')).toEqual([
+      current, { ...previous, thumbnail: '/purplemux/api/uploads/b%20c.png?v=2#part' },
+    ]);
+  });
+
   it('restores thumbnails saved under a sub-path prefix', () => {
     const data = new Map<string, string>();
     vi.stubGlobal('localStorage', {

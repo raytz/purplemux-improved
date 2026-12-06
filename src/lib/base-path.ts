@@ -20,6 +20,9 @@ const normalize = (value: string): string => {
 /** 当前部署使用的 basePath；未配置子路径时为空字符串（部署在域名根路径）。 */
 export const getBasePath = (): string => normalize(process.env.NEXT_PUBLIC_BASE_PATH ?? '');
 
+export const isSafeInternalPath = (value: unknown): value is string =>
+  typeof value === 'string' && /^\/(?!\/)/.test(value) && !/[\x00-\x1f\x7f\\]/.test(value);
+
 /**
  * 给应用内部路径加 basePath 前缀。
  *

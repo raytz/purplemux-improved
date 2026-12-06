@@ -666,3 +666,38 @@ Next 服务器；修复后两种路径均被 401 拦截。
 | `vitest run base-path base-path-shim` | 2 个文件 19 项通过 |
 | `node --test tests/cli/read-base-path.test.cjs` | 11 项通过 |
 | CSS 正则手测 | `url(/fonts/x)`、`url("/fonts/x")`、`url('/fonts/x')` 均正确加前缀，其它路径不变 |
+
+## 第十轮：R1 / R2 回归修复
+
+**规格与实施**。在基线 `40e5353b` 上先更新本需求 `spec.md` 第 37、38 条，再补测试、改实现。
+修复前运行四个直接相关的测试文件，33 项通过、8 项失败，其中混合草稿实际返回 `[]`，预检页面写入了双重编码的地址。
+
+- R1：`src/lib/attachment-draft.ts` 先检查对象和四个字段，再判断两种上传地址。`src/lib/upload-image-url.ts`
+  安全拒绝非字符串；当前部署的缩略图沿用原值，迁移旧地址时仅对路径段重建编码，并逐字保留 query、fragment。
+  `attachment-draft.test.ts` 和 `upload-image-url.test.ts` 覆盖坏记录夹在合法项之间、旧前缀和编码分隔符。
+- R2：`src/pages/tools-required.tsx` 将校验后的 `from` 直接传给 `withBase`。
+  `src/lib/base-path.ts` 和 `src/lib/session-file-url.ts` 统一站内路径的字符校验，预览返回仍限首页。
+  `tools-required.test.ts` 覆盖成功预检后的页面导航，`file-preview.test.ts` 覆盖首页查询和片段的往返。
+
+**本轮自动化检查**
+
+| 命令 | 实际结果 |
+| --- | --- |
+| `pnpm install` | 成功，安装 Next 16.2.6 |
+| `pnpm tsc --noEmit` | 通过 |
+| `pnpm lint` | 通过，仅提示 Browserslist 数据过期；改动文件的 ESLint 单独通过 |
+| `pnpm exec vitest run tests/unit/lib/{attachment-draft,upload-image-url,tools-required,file-preview,base-path,base-path-shim,require-auth-config,input-message-match}.test.ts` | 8 个文件，77 项全部通过 |
+| `pnpm test:cli` | 175 项全部通过，0 跳过 |
+| `git diff --check`、`git ls-files --error-unmatch -- .specs/v22/changes/subpath-deployment-review-fixes/spec.md` | 差异格式通过，规格已由 Git 跟踪 |
+
+**浏览器验收**。用 Chromium 访问本机隔离的 Next 16.2.6 Pages Router 测试服务，前缀为 `/purplemux`，
+使用工作树中的预检页、文件预览页、前缀 shim 和草稿读取函数。测试服务提供成功的预检响应，并替代鉴权、翻译加载和安装弹窗。
+
+| 输入 | 浏览器实测 |
+| --- | --- |
+| 外层编码的 `from=/file-preview?file=%2Fuploads%2Fmy%20file.png` | 最终地址 `/purplemux/file-preview?file=%2Fuploads%2Fmy%20file.png`，`file` 读作 `/uploads/my file.png` |
+| `from=/file-preview?file=/my file.png#part one` | 最终地址 `/purplemux/file-preview?file=/my%20file.png#part%20one` |
+| 协议相对的其他本机端口 | 回到原服务的 `/purplemux` 首页 |
+| 真实 localStorage 中两条合法草稿之间夹入 `null`、数字和缺字段对象 | 恢复两条，顺序和元数据正确，旧缩略图恢复为 `/purplemux/api/uploads/b%20c?v=2#part` |
+
+本轮未运行全量 Vitest、生产构建或 Electron 实机验收。浏览器验证覆盖地址和草稿恢复，未加载真实上传文件。

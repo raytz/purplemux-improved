@@ -24,6 +24,15 @@ describe('file preview navigation', () => {
     },
   );
 
+  it('accepts spaces in the home query and fragment through the preview round trip', async () => {
+    const source = '/?tab=my session#selected file';
+    const preview = new URL(buildSessionFilePreviewUrl({ path: '/tmp/a' }, source), 'http://localhost');
+    const result = await getServerSideProps({
+      query: Object.fromEntries(preview.searchParams), res: { setHeader: vi.fn() },
+    } as unknown as GetServerSidePropsContext);
+    expect(result).toMatchObject({ props: { returnTo: source } });
+  });
+
   it('serves the text viewer with the original line anchor and disables caching', async () => {
     const setHeader = vi.fn();
     const result = await getServerSideProps({

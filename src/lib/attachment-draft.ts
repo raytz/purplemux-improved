@@ -15,11 +15,11 @@ export const loadAttachmentDraft = (tabId?: string): IAttachmentDraft[] => {
     const data: unknown = JSON.parse(localStorage.getItem(key(tabId)) ?? '[]');
     if (!Array.isArray(data)) return [];
     return data
-      .filter((item): item is IAttachmentDraft => item &&
+      .filter((item): item is IAttachmentDraft => item !== null && typeof item === 'object' &&
         typeof item.id === 'string' && typeof item.path === 'string' &&
         typeof item.filename === 'string' && typeof item.thumbnail === 'string' &&
         // 缩略图指向上传接口即可接受（可能带着历史遗留的旧 basePath 前缀）。
-        isUploadImageUrl(item.thumbnail) || !!uploadImageUrlFromAnyPrefix(item.thumbnail))
+        (isUploadImageUrl(item.thumbnail) || !!uploadImageUrlFromAnyPrefix(item.thumbnail)))
       .map((item) => ({ ...item, thumbnail: restoreThumbnail(item) }));
   } catch { return []; }
 };

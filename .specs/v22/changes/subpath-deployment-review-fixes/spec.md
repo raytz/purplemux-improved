@@ -5,6 +5,7 @@ status: DETAILED
 created: 2026-11-28
 depends_on:
   - ../release-v0-5-16/spec.md
+  - ../mobile-file-preview-navigation/spec.md
 ---
 
 # 子路径部署审查问题修复
@@ -212,7 +213,7 @@ timeout 回调 `destroy()` 后调 `tryPath(index + 1)`，
 - `read-base-path.cjs` 把「JSON 格式错误」与「文件缺失」一起吞掉，
   与「无静默回退，显式告警」的原则矛盾 → 区分处理并告警；
 - `tools-required.tsx` 的 `from` 校验跑在 Next 已 percent-decoded 的值上，
-  含编码空格的深链被丢弃 → 允许空格并重新编码；
+  含空格的深链被丢弃 → 允许空格；回跳编码以第十轮 R2 为准；
 - 启动横幅的 `${urls[0]}/login` 未加前缀 → 补上前缀；
 - fetch shim 的字符串分支只处理根相对字符串，绝对同源 URL 字符串绕过前缀
   → 字符串输入同样走同源归一化；
@@ -397,6 +398,18 @@ WebSocket / EventSource 是内建构造器，子类化在部分浏览器里不�
   浏览器与 undici 均接受；在本仓库 Node 环境下实测（含 ReadableStream body 与 `duplex`）
   也正常。仓库内也没有任何调用点把 `Request` 对象传给 `fetch`。
 
+## 第十轮：附件草稿与预检回跳回归
+
+- **R1（补充问题 4、15、35）**：过滤条件中的 `||` 绕过了前面的字段检查。
+  一条坏记录即可触发外层异常处理，导致同一标签的所有草稿都无法恢复；仅有旧前缀缩略图的记录也可能被误收。
+  先逐条确认对象及四个字符串字段，再在括号内判断当前或历史上传地址。上传地址工具遇到非字符串应返回无匹配。
+  重建只处理 pathname 中的上传路径，保留原始 query 和 fragment，包括其中已有的百分号转义。
+- **R2（替代问题 20 的回跳编码约定）**：`requireAuth` 把 `resolvedUrl` 编成一个 `from` 参数。
+  路由解析外层参数后，深链内部的 `%2F`、`%20` 仍然有效，整串 `encodeURI` 会把 `%` 再编码为 `%25`。
+  预检通过后将校验过的 `from` 直接交给 `withBase`，保留 query 和 fragment，字面空格交由浏览器序列化。
+  预检页和预览页共用站内路径字符校验，拒绝非字符串、非单斜杠开头、控制字符及反斜杠。
+  预检页可以返回受保护的站内页面；预览页沿用 PN-02，只接受应用首页及其 query、fragment。
+
 ## 验收标准
 
 1. 生产运行时从实际运行的构建产物读取 basePath：覆盖「从其他 cwd 启动的安装包」
@@ -455,5 +468,10 @@ WebSocket / EventSource 是内建构造器，子类化在部分浏览器里不�
 34. `sw.js` 的注册作用域带 query / fragment 时，图标与兜底窗口地址仍正确。
 35. WebSocket 相对地址解析后按页面协议映射为 `ws:` / `wss:`，再传给原生构造器。
 36. `post-build.js` 的字体地址补前缀同时兼容 `url(/fonts/)`、`url("/fonts/")`、`url('/fonts/')`。
+37. 在合法草稿之间插入 `null`、非对象、缺字段或字段类型错误的记录，只恢复合法项，保持顺序和元数据。
+    旧前缀缩略图换到当前前缀，`image%20name.png?v=2#part` 的文件名、查询和片段均正确；地址工具安全拒绝非字符串。
+38. 在 `/purplemux` 部署下，预检通过后返回 `/purplemux/file-preview?file=%2Fuploads%2Fmy%20file.png`；
+    带字面空格、query、fragment 的合法回跳保留其含义。站外或非法目标回退应用首页；
+    文件预览允许首页 query、fragment 中的空格，并继续拒绝其他页面。
 
 见 [任务](./task.md) 和 [实施与验证](./result.md)。
