@@ -1,6 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { toPublicNode } from '@/lib/remote-node-protocol';
-import { getRemoteNode } from '@/lib/remote-nodes';
+import { lookupRemoteNode } from '@/lib/remote-nodes';
 import { buildNodeCookie, getRequestNodeId } from '@/lib/remote-node-cookie';
 import { isSecureRequest } from '@/lib/auth';
 
@@ -13,8 +13,9 @@ const handler = async (req: NextApiRequest, res: NextApiResponse) => {
   }
 
   const nodeId = getRequestNodeId(req);
-  const node = nodeId ? await getRemoteNode(nodeId) : null;
-  if (nodeId && !node) {
+  const lookup = nodeId ? await lookupRemoteNode(nodeId) : null;
+  const node = lookup?.node ?? null;
+  if (nodeId && (!lookup || lookup.readable) && !node) {
     res.setHeader('Set-Cookie', buildNodeCookie(null, isSecureRequest(req)));
   }
 

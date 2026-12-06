@@ -87,19 +87,26 @@ const parseData = (raw: string): IRemoteNodesData | null => {
   }
 };
 
-const readData = async (): Promise<IRemoteNodesData> => {
-  if (g.__ptRemoteNodes) return g.__ptRemoteNodes;
+interface IReadResult {
+  data: IRemoteNodesData;
+  /** False when the file exists but could not be read; callers must not persist over it. */
+  readable: boolean;
+}
+
+const readData = async (): Promise<IReadResult> => {
+  if (g.__ptRemoteNodes) return { data: g.__ptRemoteNodes, readable: true };
 
   let raw: string;
   try {
     raw = await fs.readFile(NODES_FILE, 'utf-8');
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-      log.warn(`failed to read remote-nodes.json: ${(error as Error).message}`);
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      const empty = emptyData();
+      g.__ptRemoteNodes = empty;
+      return { data: empty, readable: true };
     }
-    const empty = emptyData();
-    g.__ptRemoteNodes = empty;
-    return empty;
+    log.warn(`failed to read remote-nodes.json: ${(error as Error).message}`);
+    return { data: emptyData(), readable: false };
   }
 
   const data = parseData(raw);
@@ -108,10 +115,16 @@ const readData = async (): Promise<IRemoteNodesData> => {
     await fs.copyFile(NODES_FILE, `${NODES_FILE}.bak`).catch(() => {});
     const empty = emptyData();
     g.__ptRemoteNodes = empty;
-    return empty;
+    return { data: empty, readable: true };
   }
 
   g.__ptRemoteNodes = data;
+  return { data, readable: true };
+};
+
+const readWritableData = async (): Promise<IRemoteNodesData> => {
+  const { data, readable } = await readData();
+  if (!readable) throw new Error('remote-nodes.json is unreadable; refusing to overwrite it');
   return data;
 };
 
@@ -148,13 +161,22 @@ const requireToken = (value: unknown): string => {
   return token;
 };
 
-export const listRemoteNodes = async (): Promise<IRemoteNode[]> => (await readData()).nodes.slice();
+export const listRemoteNodes = async (): Promise<IRemoteNode[]> => (await readData()).data.nodes.slice();
 
-export const getRemoteNode = async (id: string | null | undefined): Promise<IRemoteNode | null> => {
-  if (!id) return null;
-  const data = await readData();
-  return data.nodes.find((node) => node.id === id) ?? null;
+export interface IRemoteNodeLookup {
+  node: IRemoteNode | null;
+  /** False when the registry could not be read, so absence of a node is not conclusive. */
+  readable: boolean;
+}
+
+export const lookupRemoteNode = async (id: string | null | undefined): Promise<IRemoteNodeLookup> => {
+  if (!id) return { node: null, readable: true };
+  const { data, readable } = await readData();
+  return { node: data.nodes.find((node) => node.id === id) ?? null, readable };
 };
+
+export const getRemoteNode = async (id: string | null | undefined): Promise<IRemoteNode | null> =>
+  (await lookupRemoteNode(id)).node;
 
 export const createRemoteNode = async (input: {
   name: unknown;
@@ -165,7 +187,7 @@ export const createRemoteNode = async (input: {
     const name = requireName(input.name);
     const baseUrl = requireBaseUrl(input.baseUrl);
     const token = requireToken(input.token);
-    const data = await readData();
+    const data = await readWritableData();
     if (data.nodes.length >= MAX_REMOTE_NODES) {
       throw new RemoteNodeValidationError(nodeError('NODE_LIMIT_REACHED', `At most ${MAX_REMOTE_NODES} remote nodes are allowed`));
     }
@@ -193,7 +215,7 @@ export const updateRemoteNode = async (
   updates: { name?: unknown; baseUrl?: unknown; token?: unknown },
 ): Promise<IRemoteNode> =>
   withLock(async () => {
-    const data = await readData();
+    const data = await readWritableData();
     const index = data.nodes.findIndex((node) => node.id === id);
     if (index < 0) throw new RemoteNodeValidationError(nodeError('NODE_NOT_FOUND', 'Remote node not found'));
 
@@ -216,7 +238,7 @@ export const updateRemoteNode = async (
 
 export const deleteRemoteNode = async (id: string): Promise<boolean> =>
   withLock(async () => {
-    const data = await readData();
+    const data = await readWritableData();
     const nextNodes = data.nodes.filter((node) => node.id !== id);
     if (nextNodes.length === data.nodes.length) return false;
     const now = new Date().toISOString();

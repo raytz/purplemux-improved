@@ -6,6 +6,7 @@ import useRemoteNodeStore from '@/hooks/use-remote-node-store';
 
 const NODE_CHANNEL = 'pmux-node-channel';
 const PENDING_WORKSPACE_KEY = 'pmux:pending-workspace';
+const DELETED_ACTIVE_NODE_KEY = 'pmux:deleted-active-node';
 
 const fetcher = async (url: string) => {
   const response = await fetch(url, { headers: { accept: 'application/json' }, cache: 'no-store' });
@@ -59,6 +60,24 @@ const broadcastNodeChange = (nodeId: string | null) => {
   channel.close();
 };
 
+export const markDeletedActiveNode = () => {
+  try {
+    sessionStorage.setItem(DELETED_ACTIVE_NODE_KEY, '1');
+  } catch {
+    // storage unavailable; the reload still returns to the local instance
+  }
+};
+
+export const consumeDeletedActiveNode = (): boolean => {
+  try {
+    const marked = sessionStorage.getItem(DELETED_ACTIVE_NODE_KEY) !== null;
+    sessionStorage.removeItem(DELETED_ACTIVE_NODE_KEY);
+    return marked;
+  } catch {
+    return false;
+  }
+};
+
 export const selectRemoteNode = async (
   nodeId: string | null,
   options?: { workspaceId?: string },
@@ -66,19 +85,24 @@ export const selectRemoteNode = async (
   if (!options?.workspaceId && useRemoteNodeStore.getState().activeNodeId === nodeId) return;
   if (options?.workspaceId) setPendingWorkspace(options.workspaceId);
 
-  const response = await fetch('/api/nodes/select', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ nodeId }),
-  });
+  try {
+    const response = await fetch('/api/nodes/select', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nodeId }),
+    });
 
-  if (!response.ok) {
-    const body = (await response.json().catch(() => null)) as { error?: string } | null;
-    throw new Error(body?.error ?? 'Failed to switch node');
+    if (!response.ok) {
+      const body = (await response.json().catch(() => null)) as { error?: string } | null;
+      throw new Error(body?.error ?? 'Failed to switch node');
+    }
+
+    broadcastNodeChange(nodeId);
+    window.location.reload();
+  } catch (error) {
+    if (options?.workspaceId) takePendingWorkspace();
+    throw error;
   }
-
-  broadcastNodeChange(nodeId);
-  window.location.reload();
 };
 
 export const useRemoteNodeSync = () => {

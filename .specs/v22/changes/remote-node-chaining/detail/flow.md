@@ -34,15 +34,17 @@ A 汇总：ok / latency / version / apiVersion / hostname / error
 侧边栏点击 B 的某工作区
   → 客户端把目标 workspaceId 写入 sessionStorage('active-ws')
   → POST /api/nodes/select { nodeId: 'node_b' }   （本机端点）
-  → A 校验节点存在，设置 HttpOnly Cookie pmux-node=node_b
+  → A 校验节点存在，并调用 B 的 peer-info 复查协议版本
+  → 版本不兼容：返回 NODE_INCOMPATIBLE，保持原选择
+  → 版本兼容或暂时不可达：设置 HttpOnly Cookie pmux-node=node_b
   → BroadcastChannel 通知同源其他标签
   → window.location.reload()
   → GET / 携带 pmux-node=node_b
   → A 的 getServerSideProps 校验 A 会话
   → A 以 token 请求 B 的 /api/workspace、/api/config、
      /api/quick-prompts、/api/sidebar-items
-  → 用 B 的 locale 加载 A 的翻译目录
-  → 返回 initialWorkspace / initialConfig / activeNode
+  → 用 A 的本机 locale 加载翻译目录（界面语言不跟随 B）
+  → 返回 initialWorkspace / initialConfig（locale 覆盖为 A 的本机值）/ activeNode
   → 浏览器按 active-ws 选中目标工作区
 ```
 
@@ -69,6 +71,8 @@ A 汇总：ok / latency / version / apiVersion / hostname / error
 
 - A 的页面、静态资源、登录与节点管理始终由 A 提供。
 - B 的工作区变更通过 B 的 `/api/sync` 推送到 A 的页面；页面用现有逻辑刷新。
+- B 的配置同步（代理的 `/api/config` 与 `/api/sync` 配置消息）只更新外观类设置；界面语言始终取 A 的本机配置。
+- 远程模式下切换语言 → `PATCH /api/config/locale`（本机端点，不代理）→ 写入 A 的 `config.json` → 当前页面立即切换。
 - 远程内创建的工作区、Tab、布局、会话均写入 B；A 的磁盘不被修改。
 
 ## 聚合概览刷新
@@ -77,7 +81,7 @@ A 汇总：ok / latency / version / apiVersion / hostname / error
 A 的页面每 5 秒（可见）/ 15 秒（隐藏）
   → GET /api/nodes/overview（本机端点）
   → A 读本机工作区与 StatusManager
-  → A 并行请求每个远程节点的 /api/nodes/self-overview（3 秒缓存，1.5 秒超时）
+  → A 并行请求每个远程节点的 /api/nodes/self-overview（成功与失败均缓存 3 秒，1.5 秒超时）
   → 返回 local + nodes[]
   → 侧边栏渲染各节点工作区与运行/等待计数
 ```
@@ -109,7 +113,8 @@ A 的 `activeWorkspaceId` 未被远程操作改写，返回后恢复原有活动
 | 版本不兼容 | `NODE_INCOMPATIBLE`；阻止切换并提示升级 B |
 | HTTPS 证书无效 | 连接失败并提示使用有效证书或 Tailscale HTTPS；不提供跳过校验 |
 | B 在初始化中途宕机 | SSR 返回 `remoteError` 与空工作区；不展示 A 的工作区 |
-| 活动节点被删除 | 下一次加载检测不到节点，按本机处理并清除 Cookie |
+| 活动节点被删除 | 删除接口已清理 Cookie；删除活动节点的页面立即重载回到本机并提示，其他标签在下一次活动节点查询或重载时回到本机 |
+| 注册表暂时不可读 | 无法确认节点是否存在：保留 Cookie 并按本机渲染；读取恢复后继续使用原节点，不清理选择 |
 | 多标签并发切换 | `BroadcastChannel('pmux-node')` 广播目标节点；其他标签若不同则重载；已相同则忽略，避免循环 |
 | 浏览器刷新/重连 | 终端、时间线沿用现有重连策略；Cookie 保持活动节点 |
 

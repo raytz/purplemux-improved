@@ -21,7 +21,7 @@ import { requireAuth } from '@/lib/require-auth';
 import { loadMessagesServer } from '@/lib/load-messages';
 import WorkspacePageLoading from '@/components/features/workspace/workspace-page-loading';
 import { buildNodeCookie } from '@/lib/remote-node-cookie';
-import { getRemoteNode } from '@/lib/remote-nodes';
+import { lookupRemoteNode } from '@/lib/remote-nodes';
 import { buildRemotePageData } from '@/lib/remote-node-page';
 import {
   NODE_COOKIE,
@@ -95,7 +95,8 @@ Index.getLayout = getPageShellLayout;
 export const getServerSideProps: GetServerSideProps<IIndexProps> = async (context) =>
   requireAuth<IIndexProps>(context, async () => {
     const nodeId = context.req.cookies[NODE_COOKIE];
-    const node = nodeId && isValidNodeId(nodeId) ? await getRemoteNode(nodeId) : null;
+    const lookup = nodeId && isValidNodeId(nodeId) ? await lookupRemoteNode(nodeId) : null;
+    const node = lookup?.node ?? null;
 
     if (node) {
       const remote = await buildRemotePageData(node);
@@ -111,7 +112,7 @@ export const getServerSideProps: GetServerSideProps<IIndexProps> = async (contex
       return { props };
     }
 
-    if (nodeId) {
+    if (nodeId && (!lookup || lookup.readable)) {
       context.res.setHeader('Set-Cookie', buildNodeCookie(null, context.req.headers['x-forwarded-proto'] === 'https'));
     }
 

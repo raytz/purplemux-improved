@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
   updateRemoteNode: vi.fn(),
   deleteRemoteNode: vi.fn(),
   getRemoteNode: vi.fn(),
+  fetchPeerInfo: vi.fn(),
+  setNodeCookie: vi.fn(),
 }));
 
 vi.mock('@/lib/remote-nodes', async () => {
@@ -22,10 +24,29 @@ vi.mock('@/lib/remote-nodes', async () => {
   };
 });
 
+vi.mock('@/lib/remote-node-client', () => ({
+  fetchPeerInfo: mocks.fetchPeerInfo,
+  RemoteNodeClientError: class RemoteNodeClientError extends Error {
+    readonly code: string;
+    constructor(error: { code: string; message: string }) {
+      super(error.message);
+      this.code = error.code;
+    }
+    toError() { return { code: this.code, message: this.message }; }
+  },
+}));
+
+vi.mock('@/lib/remote-node-cookie', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/remote-node-cookie')>('@/lib/remote-node-cookie');
+  return { ...actual, setNodeCookie: mocks.setNodeCookie };
+});
+
 vi.mock('@/lib/auth', () => ({ isSecureRequest: () => false }));
 
+import { RemoteNodeClientError } from '@/lib/remote-node-client';
 import listHandler from '@/pages/api/nodes/index';
 import nodeHandler from '@/pages/api/nodes/[nodeId]';
+import selectHandler from '@/pages/api/nodes/select';
 
 let server: Server;
 let origin: string;
@@ -60,7 +81,11 @@ beforeAll(async () => {
       const res = outgoing as NextApiResponse;
       res.status = (code) => { res.statusCode = code; return res; };
       res.json = (data) => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(data)); return res; };
-      const handler = parsed.pathname === '/api/nodes' ? listHandler : nodeHandler;
+      const handler = parsed.pathname === '/api/nodes'
+        ? listHandler
+        : parsed.pathname === '/api/nodes/select'
+          ? selectHandler
+          : nodeHandler;
       void handler(req, res);
     });
   });
@@ -75,6 +100,7 @@ beforeEach(() => {
   mocks.createRemoteNode.mockResolvedValue(storedNode);
   mocks.updateRemoteNode.mockResolvedValue(storedNode);
   mocks.deleteRemoteNode.mockResolvedValue(true);
+  mocks.fetchPeerInfo.mockResolvedValue({ app: 'purplemux', version: '0.5.19', apiVersion: 1, hostname: 'b' });
 });
 
 afterAll(async () => {
@@ -129,5 +155,60 @@ describe('node api', () => {
     const response = await fetch(`${origin}/api/nodes/node_abcdefgh1234`, { method: 'DELETE' });
     expect(response.status).toBe(200);
     expect(mocks.deleteRemoteNode).toHaveBeenCalledWith('node_abcdefgh1234');
+  });
+
+  it('selects a node after confirming the peer protocol', async () => {
+    const response = await fetch(`${origin}/api/nodes/select`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nodeId: storedNode.id }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(mocks.fetchPeerInfo).toHaveBeenCalledTimes(1);
+    expect(mocks.setNodeCookie).toHaveBeenCalledWith(expect.anything(), storedNode.id, false);
+  });
+
+  it('blocks switching to an incompatible peer', async () => {
+    mocks.fetchPeerInfo.mockRejectedValue(
+      new RemoteNodeClientError({ code: 'NODE_INCOMPATIBLE', message: 'unsupported' }),
+    );
+
+    const response = await fetch(`${origin}/api/nodes/select`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nodeId: storedNode.id }),
+    });
+
+    expect(response.status).toBe(502);
+    expect((await response.json()).code).toBe('NODE_INCOMPATIBLE');
+    expect(mocks.setNodeCookie).not.toHaveBeenCalled();
+  });
+
+  it('allows selecting an unreachable node to show its offline page', async () => {
+    mocks.fetchPeerInfo.mockRejectedValue(
+      new RemoteNodeClientError({ code: 'NODE_UNREACHABLE', message: 'down' }),
+    );
+
+    const response = await fetch(`${origin}/api/nodes/select`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nodeId: storedNode.id }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(mocks.setNodeCookie).toHaveBeenCalledWith(expect.anything(), storedNode.id, false);
+  });
+
+  it('clears the selection without querying a peer', async () => {
+    const response = await fetch(`${origin}/api/nodes/select`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nodeId: null }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(mocks.fetchPeerInfo).not.toHaveBeenCalled();
+    expect(mocks.setNodeCookie).toHaveBeenCalledWith(expect.anything(), null, false);
   });
 });

@@ -26,6 +26,8 @@
 - `token`：去除首尾空白；1–512 字符；禁止换行与控制字符。
 - 节点数上限 32。
 - 读取失败或文件损坏时按空列表处理并记录告警，不覆盖原文件；成功写入前先写临时文件再 `rename`。
+- 非 `ENOENT` 的读取失败不写入进程缓存，后续读取会重试；在文件恢复可读之前拒绝执行写入，避免用空列表覆盖已有节点与 token。
+- 读取失败时无法确认节点是否存在：调用方（首页 SSR、`/api/nodes/active`）保留 `pmux-node` Cookie、按本机渲染；仅当文件可读且确实找不到节点时才清理 Cookie。
 - 全局锁与缓存使用 `globalThis.__ptRemoteNodesLock` / `__ptRemoteNodes`，确保自定义服务器与 Next API 路由共享同一份状态（见 `CLAUDE.md` 第 18 条）。
 
 公开投影（任何返回给浏览器的节点对象）：
@@ -58,6 +60,12 @@ interface IRemoteNodePublic {
 | GET | `/api/nodes/local-token` | — | `{ token: string }` | 复制本机 token；`no-store` |
 
 以上路径全部是“本机专属”，即使活动节点为远程也不代理。
+
+界面语言属于宿主实例 A。远程模式下客户端通过以下本机端点持久化语言，避免把语言写入 B：
+
+| 方法 | 路径 | 请求 | 响应 | 说明 |
+| --- | --- | --- | --- | --- |
+| PATCH | `/api/config/locale` | `{ locale: string }` | `{ ok: true, locale }` | 校验语言代码后写入 A 的 `config.json`；不参与代理 |
 
 ```ts
 interface INodeTestResult {
@@ -105,8 +113,11 @@ interface INodesOverview {
 | GET | `/api/nodes/self-overview` | `x-pmux-token` 或 A 会话 | `INodeSummary`（`id: null`） |
 
 - `/api/health` 增加 `apiVersion` 字段，保持未认证、轻量；`peer-info` 用于认证校验与版本判断。
+- 旧版实例对 `/api/nodes/peer-info` 返回 404 时映射为 `NODE_INCOMPATIBLE`，`POST /api/nodes/select` 因此拒绝切换。
+- 远程概览的 `name` 使用 A 配置的节点名称；B 的 `self-overview` 固定返回 `Local`，不得覆盖用户命名。
 - 串联协议版本常量 `NODE_API_VERSION = 1`，由 `src/lib/remote-node-protocol.ts` 共享。
 - 协议版本不等于 1 时，A 阻止切换并提示升级 B。
+- `POST /api/nodes/select` 在设置 Cookie 前重新调用 `peer-info` 校验版本：`NODE_INCOMPATIBLE` 返回 `502` 且保持原选择；不可达、超时等其他错误不阻止切换，以便展示离线页。
 
 ## 代理路径判定
 
@@ -120,7 +131,7 @@ const REMOTE_PROXY_WS = new Set([
 
 const LOCAL_ONLY_PREFIXES = [
   '/api/auth/',
-  '/api/nodes',          // 含所有子路径
+  '/api/nodes/',          // 含所有子路径
   '/api/messages',
   '/api/manifest',
   '/api/health',
@@ -135,6 +146,8 @@ const LOCAL_ONLY_PREFIXES = [
 ];
 ```
 
+- `/api/config/locale` 为精确匹配，不参与代理；`/api/config` 本身仍按活动节点代理。
+
 - `/api/nodes` 使用精确匹配或 `'/api/nodes/'` 前缀，避免误伤 `/api/nodesomething`。
 - 其余 `/api/*` 在活动节点为远程时全部代理，包括工作区、布局、终端、时间线、状态、同步、上传、会话文件、Git、统计、配置、快捷提示、侧边栏项、会话标签、输入队列、系统资源、Agent 检查与计划任务。
 - 页面请求、`/_next/*`、静态资源、`/login`、`/tools-required` 始终由 A 提供。
@@ -144,9 +157,10 @@ const LOCAL_ONLY_PREFIXES = [
 
 请求：
 
-- 目标：`{baseUrl}/api/...`，保留查询串。
+- 目标：`{baseUrl}/api/...`，保留查询串。目标由节点 `baseUrl` 与请求的 pathname/查询串拼接；绝对形式请求行只取路径，不得覆盖目标主机。
 - 方法、请求体原样转发，流式传输，不在代理层整体缓冲。
 - 规范化请求路径并确认仍以 `/api/` 开头；拒绝路径穿越。
+- 响应流使用带错误回调的管道转发；B 中途断开时销毁浏览器侧响应并记录告警，不让流错误成为未捕获异常。
 - 删除：`host`、`cookie`、`x-pmux-token`、`connection`、`upgrade`、`keep-alive`、`transfer-encoding`、`te`、`trailer`、`proxy-*`。
 - 设置：`x-pmux-token: <node.token>`；保留 `accept`、`content-type`、`content-length`、`range`、`if-none-match`、`if-modified-since`、`x-pmux-session`。
 - 连接超时 5 秒；响应阶段空闲超时 120 秒；上传不受整体 120 秒限制，但连接建立仍受 5 秒限制。

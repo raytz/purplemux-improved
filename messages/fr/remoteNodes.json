@@ -10,6 +10,8 @@
   "editNode": "Modifier le nœud",
   "deleteNode": "Supprimer le nœud",
   "deleteNodeConfirm": "Supprimer ce nœud ? Le jeton enregistré sera également supprimé.",
+  "deleteActiveNodeHint": "Il s'agit du nœud actif. Sa suppression ramènera ce navigateur à l'instance locale.",
+  "returnedToLocal": "Le nœud actif a été supprimé. Retour à l'instance locale.",
   "test": "Tester",
   "testSucceeded": "Connexion réussie",
   "name": "Nom",
@@ -44,7 +46,8 @@
     "badResponse": "Le nœud distant a renvoyé une réponse inattendue",
     "loadFailed": "Échec du chargement des nœuds distants",
     "saveFailed": "Échec de l'enregistrement du nœud distant",
-    "deleteFailed": "Échec de la suppression du nœud distant"
+    "deleteFailed": "Échec de la suppression du nœud distant",
+    "httpStatus": "Échec de la requête (HTTP {status})"
   },
   "localOnlyNotice": "Cette section s'applique uniquement à l'instance locale."
 }

@@ -10,6 +10,8 @@
   "editNode": "Editar nó",
   "deleteNode": "Excluir nó",
   "deleteNodeConfirm": "Remover este nó? O token armazenado também será excluído.",
+  "deleteActiveNodeHint": "Este é o nó ativo. Ao removê-lo, este navegador voltará à instância local.",
+  "returnedToLocal": "O nó ativo foi removido. Retornamos à instância local.",
   "test": "Testar",
   "testSucceeded": "Conexão bem-sucedida",
   "name": "Nome",
@@ -44,7 +46,8 @@
     "badResponse": "O nó remoto retornou uma resposta inesperada",
     "loadFailed": "Falha ao carregar os nós remotos",
     "saveFailed": "Falha ao salvar o nó remoto",
-    "deleteFailed": "Falha ao excluir o nó remoto"
+    "deleteFailed": "Falha ao excluir o nó remoto",
+    "httpStatus": "Falha na solicitação (HTTP {status})"
   },
   "localOnlyNotice": "Esta seção se aplica apenas à instância local."
 }

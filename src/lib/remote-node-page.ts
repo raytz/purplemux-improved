@@ -1,4 +1,5 @@
 import { fetchPeerInitialData, RemoteNodeClientError } from '@/lib/remote-node-client';
+import { getConfig } from '@/lib/config-store';
 import { loadMessagesServer } from '@/lib/load-messages';
 import { nodeError, type INodeError, type IRemoteNode } from '@/lib/remote-node-protocol';
 import type { IWorkspaceInitialData } from '@/hooks/use-workspace-store';
@@ -41,12 +42,16 @@ const toRemoteError = (error: unknown): INodeError => {
 };
 
 export const buildRemotePageData = async (node: IRemoteNode): Promise<IRemotePageData> => {
+  const localLocale = await getConfig().then((config) => config.locale).catch(() => undefined);
   try {
-    const peer = await fetchPeerInitialData(node);
-    const messages = await loadMessagesServer(peer.locale);
+    const [peer, messages] = await Promise.all([
+      fetchPeerInitialData(node),
+      loadMessagesServer(localLocale),
+    ]);
     return {
       initialWorkspace: peer.workspace,
-      initialConfig: peer.config,
+      // The UI language follows the hosting instance; only the remote node's data is proxied.
+      initialConfig: { ...peer.config, locale: localLocale },
       initialQuickPrompts: peer.quickPrompts,
       initialSidebarItems: peer.sidebarItems,
       messages,
@@ -54,10 +59,11 @@ export const buildRemotePageData = async (node: IRemoteNode): Promise<IRemotePag
     };
   } catch (error) {
     const remoteError = toRemoteError(error);
-    const messages = await loadMessagesServer();
+    const messages = await loadMessagesServer(localLocale);
     return {
       initialWorkspace: EMPTY_WORKSPACE,
-      initialConfig: {},
+      // The remote auth state is unknown while offline; never render a passwordless state.
+      initialConfig: { locale: localLocale, hasAuthPassword: true },
       initialQuickPrompts: EMPTY_QUICK_PROMPTS,
       initialSidebarItems: EMPTY_SIDEBAR_ITEMS,
       messages,

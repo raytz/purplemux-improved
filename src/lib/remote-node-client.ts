@@ -21,11 +21,13 @@ const OVERVIEW_TIMEOUT_MS = 1500;
 
 export class RemoteNodeClientError extends Error {
   readonly code: TNodeErrorCode;
+  readonly status?: number;
 
-  constructor(error: INodeError) {
+  constructor(error: INodeError, status?: number) {
     super(error.message);
     this.name = 'RemoteNodeClientError';
     this.code = error.code;
+    this.status = status;
   }
 
   toError(): INodeError {
@@ -74,10 +76,10 @@ const requestJson = async (
     throw new RemoteNodeClientError(nodeError('NODE_AUTH_FAILED', 'Remote node rejected the token'));
   }
   if (response.status >= 300 && response.status < 400) {
-    throw new RemoteNodeClientError(nodeError('NODE_BAD_RESPONSE', 'Remote node returned a redirect'));
+    throw new RemoteNodeClientError(nodeError('NODE_BAD_RESPONSE', 'Remote node returned a redirect'), response.status);
   }
   if (!response.ok) {
-    throw new RemoteNodeClientError(nodeError('NODE_BAD_RESPONSE', `Remote node returned ${response.status}`));
+    throw new RemoteNodeClientError(nodeError('NODE_BAD_RESPONSE', `Remote node returned ${response.status}`), response.status);
   }
 
   try {
@@ -94,7 +96,18 @@ export const fetchPeerInfo = async (
   node: IRemoteNode,
   options: IRequestOptions = {},
 ): Promise<IPeerInfo> => {
-  const data = await requestJson(node, '/api/nodes/peer-info', options);
+  let data: unknown;
+  try {
+    data = await requestJson(node, '/api/nodes/peer-info', options);
+  } catch (error) {
+    if (error instanceof RemoteNodeClientError && error.status === 404) {
+      throw new RemoteNodeClientError(
+        nodeError('NODE_INCOMPATIBLE', 'Remote node does not support chaining'),
+        error.status,
+      );
+    }
+    throw error;
+  }
   if (!isRecord(data) || typeof data.version !== 'string' || typeof data.apiVersion !== 'number') {
     throw new RemoteNodeClientError(nodeError('NODE_BAD_RESPONSE', 'Remote node returned invalid peer info'));
   }
@@ -140,7 +153,6 @@ export interface IPeerInitialData {
   config: IConfigInitialData;
   quickPrompts: IQuickPromptsData;
   sidebarItems: ISidebarItemsData;
-  locale?: string;
 }
 
 export const fetchPeerInitialData = async (
@@ -166,7 +178,6 @@ export const fetchPeerInitialData = async (
     config: config as unknown as IConfigInitialData,
     quickPrompts: quickPrompts as unknown as IQuickPromptsData,
     sidebarItems: sidebarItems as unknown as ISidebarItemsData,
-    locale: typeof config.locale === 'string' ? config.locale : undefined,
   };
 };
 
@@ -184,7 +195,7 @@ export const fetchPeerOverview = async (
   const counts = isRecord(data.counts) ? data.counts : {};
   return {
     id: node.id,
-    name: typeof data.name === 'string' ? data.name : node.name,
+    name: node.name,
     hostname: typeof data.hostname === 'string' ? data.hostname : undefined,
     online: true,
     version: typeof data.version === 'string' ? data.version : undefined,

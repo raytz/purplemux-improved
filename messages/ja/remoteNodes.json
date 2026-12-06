@@ -10,6 +10,8 @@
   "editNode": "ノードを編集",
   "deleteNode": "ノードを削除",
   "deleteNodeConfirm": "このノードを削除しますか？保存済みのトークンも削除されます。",
+  "deleteActiveNodeHint": "現在のアクティブノードです。削除するとこのブラウザはローカルインスタンスに戻ります。",
+  "returnedToLocal": "アクティブノードが削除されたため、ローカルインスタンスに戻りました。",
   "test": "テスト",
   "testSucceeded": "接続に成功しました",
   "name": "名前",
@@ -44,7 +46,8 @@
     "badResponse": "リモートノードが予期しない応答を返しました",
     "loadFailed": "リモートノードを読み込めませんでした",
     "saveFailed": "リモートノードを保存できませんでした",
-    "deleteFailed": "リモートノードを削除できませんでした"
+    "deleteFailed": "リモートノードを削除できませんでした",
+    "httpStatus": "リクエストに失敗しました (HTTP {status})"
   },
   "localOnlyNotice": "この項目はローカルインスタンスにのみ適用されます。"
 }

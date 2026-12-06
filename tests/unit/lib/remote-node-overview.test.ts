@@ -101,4 +101,16 @@ describe('node overview aggregation', () => {
 
     expect(mocks.fetchPeerOverview).toHaveBeenCalledTimes(1);
   });
+
+  it('caches the offline summary instead of re-querying a dead node on every poll', async () => {
+    mocks.listRemoteNodes.mockResolvedValue([node('node_offline001')]);
+    mocks.fetchPeerOverview.mockRejectedValue(Object.assign(new Error('unreachable'), { code: 'NODE_UNREACHABLE' }));
+
+    const first = await getRemoteNodeSummary(node('node_offline001'));
+    const second = await getRemoteNodeSummary(node('node_offline001'));
+
+    expect(first.online).toBe(false);
+    expect(second).toEqual(first);
+    expect(mocks.fetchPeerOverview).toHaveBeenCalledTimes(1);
+  });
 });

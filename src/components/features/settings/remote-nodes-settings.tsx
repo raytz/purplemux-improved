@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslations } from 'next-intl';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { z } from 'zod';
 import { toast } from 'sonner';
 import { AlertTriangle, Check, Copy, Eye, EyeOff, Pencil, Plus, Server, Trash2 } from 'lucide-react';
 import Spinner from '@/components/ui/spinner';
@@ -24,16 +27,24 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { copyToClipboard } from '@/lib/clipboard';
-import type { INodeTestResult, IRemoteNodePublic, TNodeErrorCode } from '@/lib/remote-node-protocol';
+import { markDeletedActiveNode } from '@/hooks/use-remote-nodes';
+import useRemoteNodeStore from '@/hooks/use-remote-node-store';
+import {
+  NODE_NAME_MAX_LENGTH,
+  NODE_TOKEN_MAX_LENGTH,
+  normalizeNodeBaseUrl,
+  type INodeTestResult,
+  type IRemoteNodePublic,
+  type TNodeErrorCode,
+} from '@/lib/remote-node-protocol';
 
-interface INodeFormState {
-  id: string | null;
-  name: string;
-  baseUrl: string;
-  token: string;
-}
+const nodeFormSchema = z.object({
+  name: z.string().trim().min(1).max(NODE_NAME_MAX_LENGTH),
+  baseUrl: z.string().trim().refine((value) => normalizeNodeBaseUrl(value) !== null),
+  token: z.string().trim().max(NODE_TOKEN_MAX_LENGTH),
+});
 
-const EMPTY_FORM: INodeFormState = { id: null, name: '', baseUrl: '', token: '' };
+type TNodeFormValues = z.infer<typeof nodeFormSchema>;
 
 const ERROR_KEYS: Record<TNodeErrorCode, string> = {
   NODE_NOT_FOUND: 'errors.notFound',
@@ -56,11 +67,18 @@ const RemoteNodesSettings = () => {
   const [localToken, setLocalToken] = useState('');
   const [tokenVisible, setTokenVisible] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [form, setForm] = useState<INodeFormState | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<IRemoteNodePublic | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
   const [testResults, setTestResults] = useState<Record<string, INodeTestResult>>({});
+  const activeNodeId = useRemoteNodeStore((state) => state.activeNodeId);
+
+  const { register, handleSubmit, reset, setError, formState: { errors } } = useForm<TNodeFormValues>({
+    resolver: zodResolver(nodeFormSchema),
+    defaultValues: { name: '', baseUrl: '', token: '' },
+  });
 
   const loadNodes = useCallback(async () => {
     try {
@@ -96,6 +114,12 @@ const RemoteNodesSettings = () => {
     setTestingId(node.id);
     try {
       const response = await fetch(`/api/nodes/${node.id}/test`, { method: 'POST' });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as { code?: TNodeErrorCode } | null;
+        const key = body?.code && body.code in ERROR_KEYS ? ERROR_KEYS[body.code] : 'errors.httpStatus';
+        toast.error(t(key, { status: response.status }));
+        return;
+      }
       const result = (await response.json()) as INodeTestResult;
       setTestResults((prev) => ({ ...prev, [node.id]: result }));
       if (result.ok) toast.success(t('testSucceeded'));
@@ -107,15 +131,30 @@ const RemoteNodesSettings = () => {
     }
   };
 
-  const handleSave = async () => {
-    if (!form) return;
+  const openCreateForm = () => {
+    setEditingId(null);
+    reset({ name: '', baseUrl: '', token: '' });
+    setFormOpen(true);
+  };
+
+  const openEditForm = (node: IRemoteNodePublic) => {
+    setEditingId(node.id);
+    reset({ name: node.name, baseUrl: node.baseUrl, token: '' });
+    setFormOpen(true);
+  };
+
+  const submitForm = handleSubmit(async (values) => {
+    if (!editingId && !values.token) {
+      setError('token', { type: 'manual', message: t('errors.invalidToken') });
+      return;
+    }
     setSaving(true);
     try {
-      const isEdit = Boolean(form.id);
-      const response = await fetch(isEdit ? `/api/nodes/${form.id}` : '/api/nodes', {
+      const isEdit = Boolean(editingId);
+      const response = await fetch(isEdit ? `/api/nodes/${editingId}` : '/api/nodes', {
         method: isEdit ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: form.name, baseUrl: form.baseUrl, token: form.token }),
+        body: JSON.stringify({ name: values.name, baseUrl: values.baseUrl, token: values.token }),
       });
       if (!response.ok) {
         const body = (await response.json().catch(() => null)) as { code?: TNodeErrorCode } | null;
@@ -123,21 +162,27 @@ const RemoteNodesSettings = () => {
         return;
       }
       toast.success(tc('saved'));
-      setForm(null);
+      setFormOpen(false);
       loadNodes();
     } catch {
       toast.error(t('errors.saveFailed'));
     } finally {
       setSaving(false);
     }
-  };
+  });
 
   const handleDelete = async () => {
     if (!deleteTarget) return;
+    const deletingActive = deleteTarget.id === activeNodeId;
     try {
       const response = await fetch(`/api/nodes/${deleteTarget.id}`, { method: 'DELETE' });
       if (!response.ok) {
         toast.error(t('errors.deleteFailed'));
+        return;
+      }
+      if (deletingActive) {
+        markDeletedActiveNode();
+        window.location.reload();
         return;
       }
       toast.success(tc('saved'));
@@ -147,6 +192,8 @@ const RemoteNodesSettings = () => {
       toast.error(t('errors.deleteFailed'));
     }
   };
+
+  const deletingActiveNode = deleteTarget !== null && deleteTarget.id === activeNodeId;
 
   return (
     <div className="space-y-6">
@@ -178,7 +225,7 @@ const RemoteNodesSettings = () => {
       <section className="space-y-3">
         <div className="flex items-center justify-between gap-2">
           <p className="text-sm font-medium">{t('nodes')}</p>
-          <Button size="sm" variant="outline" onClick={() => setForm({ ...EMPTY_FORM })}>
+          <Button size="sm" variant="outline" onClick={openCreateForm}>
             <Plus className="h-3.5 w-3.5" />
             {t('addNode')}
           </Button>
@@ -232,9 +279,7 @@ const RemoteNodesSettings = () => {
                         variant="ghost"
                         size="icon"
                         aria-label={t('editNode')}
-                        onClick={() =>
-                          setForm({ id: node.id, name: node.name, baseUrl: node.baseUrl, token: '' })
-                        }
+                        onClick={() => openEditForm(node)}
                       >
                         <Pencil className="h-3.5 w-3.5" />
                       </Button>
@@ -255,47 +300,58 @@ const RemoteNodesSettings = () => {
         )}
       </section>
 
-      <Dialog open={form !== null} onOpenChange={(open) => !open && setForm(null)}>
+      <Dialog open={formOpen} onOpenChange={(open) => !open && setFormOpen(false)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{form?.id ? t('editNode') : t('addNode')}</DialogTitle>
+            <DialogTitle>{editingId ? t('editNode') : t('addNode')}</DialogTitle>
           </DialogHeader>
           <div className="space-y-3">
             <div className="space-y-1.5">
               <Label htmlFor="node-name">{t('name')}</Label>
               <Input
                 id="node-name"
-                value={form?.name ?? ''}
                 placeholder={t('namePlaceholder')}
-                onChange={(event) => setForm((prev) => (prev ? { ...prev, name: event.target.value } : prev))}
+                maxLength={NODE_NAME_MAX_LENGTH}
+                aria-invalid={!!errors.name}
+                {...register('name')}
               />
+              {errors.name && (
+                <p role="alert" className="text-xs text-destructive">{t('errors.invalidName')}</p>
+              )}
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="node-base-url">{t('baseUrl')}</Label>
               <Input
                 id="node-base-url"
-                value={form?.baseUrl ?? ''}
                 placeholder={t('baseUrlPlaceholder')}
-                onChange={(event) => setForm((prev) => (prev ? { ...prev, baseUrl: event.target.value } : prev))}
+                aria-invalid={!!errors.baseUrl}
+                {...register('baseUrl')}
               />
+              {errors.baseUrl && (
+                <p role="alert" className="text-xs text-destructive">{t('errors.invalidUrl')}</p>
+              )}
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="node-token">{t('token')}</Label>
               <Input
                 id="node-token"
                 type="password"
-                value={form?.token ?? ''}
                 placeholder={t('tokenPlaceholder')}
-                onChange={(event) => setForm((prev) => (prev ? { ...prev, token: event.target.value } : prev))}
+                maxLength={NODE_TOKEN_MAX_LENGTH}
+                aria-invalid={!!errors.token}
+                {...register('token')}
               />
-              {form?.id && <p className="text-xs text-muted-foreground/70">{t('tokenLeaveEmpty')}</p>}
+              {errors.token && (
+                <p role="alert" className="text-xs text-destructive">{errors.token.message || t('errors.invalidToken')}</p>
+              )}
+              {editingId && <p className="text-xs text-muted-foreground/70">{t('tokenLeaveEmpty')}</p>}
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setForm(null)}>
+            <Button variant="outline" onClick={() => setFormOpen(false)}>
               {tc('cancel')}
             </Button>
-            <Button onClick={handleSave} disabled={saving}>
+            <Button onClick={submitForm} disabled={saving}>
               {saving ? <Spinner className="h-3.5 w-3.5" /> : null}
               {tc('save')}
             </Button>
@@ -310,7 +366,12 @@ const RemoteNodesSettings = () => {
             <AlertDialogDescription>
               <span className="flex items-start gap-2">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-ui-amber" />
-                <span>{t('deleteNodeConfirm')}</span>
+                <span>
+                  {t('deleteNodeConfirm')}
+                  {deletingActiveNode && (
+                    <span className="mt-1 block font-medium text-foreground">{t('deleteActiveNodeHint')}</span>
+                  )}
+                </span>
               </span>
             </AlertDialogDescription>
           </AlertDialogHeader>

@@ -6,6 +6,7 @@ vi.mock('@/lib/logger', () => ({
 
 import {
   fetchPeerInfo,
+  fetchPeerOverview,
   RemoteNodeClientError,
   testRemoteNode,
 } from '@/lib/remote-node-client';
@@ -60,6 +61,25 @@ describe('remote node client', () => {
 
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(500, {})));
     await expect(fetchPeerInfo(node)).rejects.toMatchObject({ code: 'NODE_BAD_RESPONSE' });
+  });
+
+  it('treats a missing peer endpoint as an incompatible node', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(404, {})));
+    await expect(fetchPeerInfo(node)).rejects.toMatchObject({ code: 'NODE_INCOMPATIBLE' });
+  });
+
+  it('keeps the configured node name in the remote overview', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(200, {
+      id: null,
+      name: 'Local',
+      workspaces: [{ id: 'ws_remote', name: 'Remote', groupId: null }],
+      groups: [],
+      counts: { busy: 0, waiting: 0 },
+    })));
+
+    const summary = await fetchPeerOverview(node);
+
+    expect(summary.name).toBe('Home');
   });
 
   it('maps transport failures to an unreachable node', async () => {

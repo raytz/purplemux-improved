@@ -31,6 +31,7 @@ import {
   deleteRemoteNode,
   getRemoteNode,
   listRemoteNodes,
+  lookupRemoteNode,
   RemoteNodeValidationError,
   updateRemoteNode,
 } from '@/lib/remote-nodes';
@@ -121,5 +122,36 @@ describe('remote node registry', () => {
   it('surfaces validation errors as RemoteNodeValidationError', async () => {
     const error = await createRemoteNode({ name: '', baseUrl: 'https://a.test', token: 'x' }).catch((e) => e);
     expect(error).toBeInstanceOf(RemoteNodeValidationError);
+  });
+
+  it('does not cache a failed read and refuses to overwrite the existing file', async () => {
+    mocks.readFile.mockRejectedValue(Object.assign(new Error('too many open files'), { code: 'EMFILE' }));
+
+    expect(await listRemoteNodes()).toEqual([]);
+    expect(await listRemoteNodes()).toEqual([]);
+    expect(mocks.readFile).toHaveBeenCalledTimes(2);
+
+    await expect(createRemoteNode({ name: 'Home', baseUrl: 'https://home.ts.net', token: 'tok' }))
+      .rejects.toThrow('refusing to overwrite');
+    expect(mocks.writeFile).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes an unreadable registry from a missing node', async () => {
+    mocks.readFile.mockRejectedValue(Object.assign(new Error('permission denied'), { code: 'EACCES' }));
+
+    expect(await lookupRemoteNode('node_valid12345')).toEqual({ node: null, readable: false });
+  });
+
+  it('recovers when a transient read failure clears', async () => {
+    const stored = JSON.stringify({
+      version: 1,
+      nodes: [{ id: 'node_valid12345', name: 'keep', baseUrl: 'https://keep.test', token: 'tok' }],
+    });
+    mocks.readFile
+      .mockRejectedValueOnce(Object.assign(new Error('busy'), { code: 'EBUSY' }))
+      .mockResolvedValue(stored);
+
+    expect(await listRemoteNodes()).toEqual([]);
+    expect((await listRemoteNodes()).map((node) => node.name)).toEqual(['keep']);
   });
 });

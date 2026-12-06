@@ -68,7 +68,7 @@ export const getRemoteNodeSummary = async (node: IRemoteNode): Promise<INodeSumm
         : 'NODE_UNREACHABLE',
       error instanceof Error ? error.message : 'Remote node is unreachable',
     );
-    return {
+    const summary: INodeSummary = {
       id: node.id,
       name: node.name,
       online: false,
@@ -77,6 +77,8 @@ export const getRemoteNodeSummary = async (node: IRemoteNode): Promise<INodeSumm
       counts: { busy: 0, waiting: 0 },
       error: normalized,
     };
+    cache().set(node.id, { at: Date.now(), summary });
+    return summary;
   }
 };
 

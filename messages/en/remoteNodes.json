@@ -10,6 +10,8 @@
   "editNode": "Edit node",
   "deleteNode": "Delete node",
   "deleteNodeConfirm": "Remove this node? The stored token is deleted as well.",
+  "deleteActiveNodeHint": "This is the active node. Deleting it returns this browser to the local instance.",
+  "returnedToLocal": "The active node was deleted. Returned to the local instance.",
   "test": "Test",
   "testSucceeded": "Connection succeeded",
   "name": "Name",
@@ -44,7 +46,8 @@
     "badResponse": "Remote node returned an unexpected response",
     "loadFailed": "Failed to load remote nodes",
     "saveFailed": "Failed to save the remote node",
-    "deleteFailed": "Failed to delete the remote node"
+    "deleteFailed": "Failed to delete the remote node",
+    "httpStatus": "Request failed (HTTP {status})"
   },
   "localOnlyNotice": "This section applies to the local instance only."
 }

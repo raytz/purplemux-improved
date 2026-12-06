@@ -10,6 +10,8 @@
   "editNode": "编辑节点",
   "deleteNode": "删除节点",
   "deleteNodeConfirm": "确定删除该节点？已保存的 token 也会一并删除。",
+  "deleteActiveNodeHint": "这是当前活动节点，删除后此浏览器将回到本机实例。",
+  "returnedToLocal": "活动节点已删除，已回到本机实例。",
   "test": "测试",
   "testSucceeded": "连接成功",
   "name": "名称",
@@ -44,7 +46,8 @@
     "badResponse": "远程节点返回了预期之外的响应",
     "loadFailed": "加载远程节点失败",
     "saveFailed": "保存远程节点失败",
-    "deleteFailed": "删除远程节点失败"
+    "deleteFailed": "删除远程节点失败",
+    "httpStatus": "请求失败（HTTP {status}）"
   },
   "localOnlyNotice": "此设置仅作用于本机实例。"
 }
