@@ -7,11 +7,57 @@ const lowerRule = /^(?:[╰└┗])?([─━])\1*(?:[╯┘┛])?$/u;
 const frameCorners: Record<string, string> = { '╭': '╰', '╮': '╯', '┌': '└', '┐': '┘', '┏': '┗', '┓': '┛' };
 const stripSides = (line: string) => line.replace(/^[│┃](.*)[│┃]$/u, ' $1');
 const footerText = /^(?:(?:← for agents · )?\? for shortcuts\b|(?:Context \d+% used|\d+% context left)\b)| · (?:Context(?: \d+% used)?|Full Access)(?: · |$)/i;
-const hasCodexFooter = (rows: string[]) => {
+const statusRightPadding = 2;
+const isWrappedStatusRow = (previous: string, current: string, width: number) => {
+  const firstWord = /^  (\S+)/u.exec(current)?.[1];
+  if (!firstWord || !/^  \S/u.test(previous)) return false;
+  if (footerText.test(previous.trim()) && footerText.test(current.trim())) return false;
+  if ([previous, current].some((line) => lowerRule.test(line.trim()) || line.includes('? for shortcuts'))) return false;
+  return stringWidth(previous.trimEnd()) + 1 + stringWidth(firstWord) > width - statusRightPadding;
+};
+
+const statusField = /^(?:Full Access|Context(?: \d+% used)?|\d+% context left|never|on-request|on-failure|untrusted|\d+(?:\.\d+)?[KMB]? used)$/i;
+
+const matchesPaneTitle = (wrapped: string, paneTitle: string) => {
+  let remaining = paneTitle.trim();
+  for (const part of wrapped.split('\n')) {
+    remaining = remaining.trimStart();
+    if (!part || !remaining.startsWith(part)) return false;
+    remaining = remaining.slice(part.length);
+  }
+  return remaining === '' || (remaining.startsWith(' | ') && remaining.lastIndexOf(' | ') === 0);
+};
+
+const isWrappedStatus = (rows: string[], paneTitle: string) => {
+  const joined = rows.join('\n');
+  if (!footerText.test(rows.join(' '))) return false;
+  const fields = joined.split(/\s·\s/u);
+  const firstStatus = fields.findIndex((field) => statusField.test(field.replaceAll('\n', ' ')));
+  if (firstStatus < 0) return false;
+  const prefix = fields.slice(0, firstStatus).join(' · ');
+  if (prefix && !rows[0].startsWith(`${prefix} · `)) return false;
+  for (let index = firstStatus; index < fields.length; index++) {
+    if (!statusField.test(fields[index].replaceAll('\n', ' '))) {
+      return matchesPaneTitle(fields.slice(index).join(' · '), paneTitle);
+    }
+  }
+  return true;
+};
+
+const hasCodexFooter = (rows: string[], width?: number, paneTitle = '') => {
   const end = rows.findLastIndex((line) => line.trim());
-  const text = rows.slice(0, end + 1).map((line) => line.trim());
-  return text.length > 0 && footerText.test(text[0])
-    && text.every((line) => footerText.test(line) || lowerRule.test(line));
+  if (end < 0 || lowerRule.test(rows[0].trim())) return false;
+  const groups: string[][] = [];
+  for (let index = 0; index <= end; index++) {
+    const line = rows[index].trim();
+    if (width !== undefined && index > 0 && isWrappedStatusRow(rows[index - 1], rows[index], width)) {
+      groups[groups.length - 1].push(line);
+    } else {
+      groups.push([line]);
+    }
+  }
+  return groups.every((group) => group.every((line) => footerText.test(line) || lowerRule.test(line))
+    || (group.length > 1 && isWrappedStatus(group, paneTitle)));
 };
 const placeholders = [
   'Ask Codex to do anything', 'Explain this codebase', 'Summarize recent commits',
@@ -37,7 +83,7 @@ type InputState = 'empty' | 'occupied' | 'unknown';
 
 const readFramedInput = (
   top: RegExpExecArray, lines: string[], visible: string[],
-  row: number, cursor: { x: number; width?: number }, boundary: number,
+  row: number, cursor: { x: number; width?: number }, boundary: number, paneTitle: string,
 ): InputState => {
   const first = lines[row].slice(cursor.x).trim();
   if (boundary < 0) return first && !isPlaceholder([first]) ? 'occupied' : 'unknown';
@@ -53,7 +99,7 @@ const readFramedInput = (
     || (frameCorners[upper.at(-1)!] ?? top[1]) !== bottom.at(-1)) return 'unknown';
   const footer = lines.slice(bottomRow + 1);
   if (footer.includes(bottom)) return 'occupied';
-  if (hasCodexFooter(footer)) return 'empty';
+  if (hasCodexFooter(footer, cursor.width, paneTitle)) return 'empty';
   return footer.some((line) => lowerRule.test(line)) ? 'occupied' : 'unknown';
 };
 
@@ -83,27 +129,29 @@ const withoutDimmedText = (content: string): string => {
 export const readCodexInputState = (
   content: string | null,
   cursor: { x: number; y: number; width?: number } | null,
+  paneTitle = '',
 ): InputState => {
   if (!content || !cursor) return 'unknown';
   const lines = stripVTControlCharacters(content).split('\n').map(stripSides);
-  if (!isCodexTuiReadyContent(lines.join('\n'))) return 'unknown';
   const row = lines.findLastIndex((line) => /^\s*›(?:\s|$)/.test(line));
   if (row < 0) return 'unknown';
+  const upperBorder = lines[row - 1] ?? '';
+  const top = upperRule.exec(upperBorder);
+  const below = lines.slice(row + 1);
+  const boundary = below.findIndex((line) => lowerRule.test(line));
+  const framedCursorRow = top && boundary >= 0 && cursor.y === row ? row : undefined;
+  if (!isCodexTuiReadyContent(lines.join('\n'), framedCursorRow)) return 'unknown';
   const marker = /^(\s*)›/.exec(lines[row])!;
   if (cursor.y !== row || cursor.x !== marker[1].length + 2) return 'occupied';
   const visible = withoutDimmedText(content).split('\n').map(stripSides);
   if (visible[row].trim() !== '›') return 'occupied';
   // Attachment/paste chips can be dimmed, but they are still submitted content.
   if (/\[(?:Image #\d+|Pasted[^\]]*)\]/i.test(lines.slice(Math.max(0, row - 1), row + 1).join('\n'))) return 'occupied';
-  const upperBorder = lines[row - 1] ?? '';
-  const top = upperRule.exec(upperBorder);
-  const below = lines.slice(row + 1);
-  const boundary = below.findIndex((line) => lowerRule.test(line));
   if (row === 0 && boundary >= 0) return 'unknown';
   if (top) {
     const legacy = boundary < 0 && below[0]?.trim() === '' && hasCodexFooter(below.slice(1))
       && !frameCorners[upperBorder[0]];
-    if (!legacy) return readFramedInput(top, lines, visible, row, cursor, boundary);
+    if (!legacy) return readFramedInput(top, lines, visible, row, cursor, boundary, paneTitle);
   }
   if (!isPlaceholder([lines[row].slice(cursor.x).trim()])) return 'occupied';
   let footerEnd = lines.length;

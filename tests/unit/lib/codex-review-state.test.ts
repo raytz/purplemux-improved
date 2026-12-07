@@ -6,6 +6,8 @@ import { __testing } from '@/lib/providers/codex/runtime-snapshot';
 
 const mocks = vi.hoisted(() => ({
   snapshot: vi.fn(),
+  inputSnapshot: vi.fn(),
+  captureAtWidth: vi.fn(),
   persist: vi.fn(async () => {}),
   watch: vi.fn(() => ({ on: vi.fn(), close: vi.fn() })),
 }));
@@ -15,6 +17,8 @@ vi.mock('@/lib/providers/registry', () => ({
   getProvider: () => ({ id: 'codex', readRuntimeSnapshot: mocks.snapshot }),
 }));
 vi.mock('@/lib/providers/codex', () => ({ CODEX_PROVIDER_ID: 'codex' }));
+vi.mock('@/lib/capture-at-width', () => ({ capturePaneAtWidth: mocks.captureAtWidth }));
+vi.mock('@/lib/tmux', async (original) => ({ ...await original<typeof import('@/lib/tmux')>(), capturePaneInputSnapshot: mocks.inputSnapshot }));
 vi.mock('@/lib/layout-store', () => ({
   setLayoutReconciler() {}, updateTabAgentState: mocks.persist, updateTabCliStatus: mocks.persist,
 }));
@@ -27,6 +31,7 @@ import { getStatusManager } from '@/lib/status-manager';
 interface ITestManager {
   tabs: Map<string, ITabStatusEntry>;
   onJsonlFileChange: (id: string, file: string) => Promise<void>;
+  checkCodexTuiReady: (entry: ITabStatusEntry, running: () => Promise<boolean>) => Promise<boolean>;
 }
 const manager = getStatusManager();
 const internal = manager as unknown as ITestManager;
@@ -56,6 +61,33 @@ afterEach(() => {
   internal.tabs.clear();
   vi.clearAllTimers();
   vi.useRealTimers();
+});
+
+it('recognizes a long framed footer at startup and releases the first queued message', async () => {
+  const border = '─'.repeat(50);
+  const titlePart = '标题'.repeat(11);
+  const footer = ['  GPT-6.1 Terra · Codex xhigh · Full Access ·', '  never · Context 49% used · 4.06M used · 创建',
+    ...Array<string>(6).fill(`  ${titlePart}`), '  ? for shortcuts'];
+  const content = [border, '› ', border, ...footer].join('\n');
+  const snapshot = { content, cursor: { x: 2, y: 1, width: 50 }, paneTitle: `创建${titlePart.repeat(6)} | purplemux` };
+  mocks.captureAtWidth.mockResolvedValue(content);
+  mocks.inputSnapshot.mockResolvedValueOnce(null).mockResolvedValueOnce({ ...snapshot, paneTitle: 'other' }).mockResolvedValue(snapshot);
+  entry.cliState = 'inactive';
+  const deliver = vi.fn(async () => ({ completed: true }));
+  const queue = new InputQueue(() => entry, deliver);
+  queue.enqueue({ tabId: 'tab', workspaceId: 'ws', sessionName: 'tmux', provider: 'codex' }, { id: 'first', text: 'hello', attachments: [] });
+  expect(await internal.checkCodexTuiReady(entry, async () => false)).toBe(false);
+  expect(mocks.inputSnapshot).not.toHaveBeenCalled();
+  expect(await internal.checkCodexTuiReady(entry, async () => true)).toBe(false);
+  expect(await internal.checkCodexTuiReady(entry, async () => true)).toBe(false);
+  await queue.flush('tab');
+  expect(deliver).not.toHaveBeenCalled();
+  expect(await internal.checkCodexTuiReady(entry, async () => true)).toBe(true);
+  manager.updateTabFromHook('tmux', 'session-start');
+  expect(entry.cliState).toBe('idle');
+  await queue.flush('tab');
+  expect(deliver).toHaveBeenCalledTimes(1);
+  expect(queue.snapshot('tab').messages).toEqual([]);
 });
 
 describe.each(['codex-cli', 'terminal'] as const)('Codex review lifecycle in %s', (panelType) => {

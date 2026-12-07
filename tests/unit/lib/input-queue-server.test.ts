@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
   status: { cliState: 'busy', workspaceId: 'ws', agentProviderId: 'codex' },
 }));
 vi.mock('@/lib/tmux', () => ({ sendRawKeys: mocks.send, pasteText: mocks.paste, hasSession: mocks.exists, capturePaneContent: mocks.capture,
-  capturePaneInputSnapshot: async () => ({ content: await mocks.capture(), cursor: await mocks.cursor() }),
+  capturePaneInputSnapshot: async () => ({ content: await mocks.capture(), cursor: await mocks.cursor(), paneTitle: '创建 GitHub tag 发布 v0.5.4 | purplemux' }),
   checkTerminalProcess: async () => ({ isSafe: false, processName: 'codex' }),
 }));
 vi.mock('@/lib/logger', () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn() }) }));
@@ -187,10 +187,14 @@ describe('queued terminal input delivery', () => {
     expect(mocks.paste).toHaveBeenCalledTimes(1);
   });
 
-  it('submits once from an empty bordered composer and dequeues only after the receipt', async () => {
-    const border = '─'.repeat(44);
-    mocks.capture.mockResolvedValue(`${border}\n› \x1b[2mAsk Codex to do anything\x1b[0m\n${border}\n  model · context\n`);
-    mocks.cursor.mockResolvedValue({ x: 2, y: 1, width: 44 });
+  it.each([
+    [44, '  model · context'],
+    [50, '  GPT-6.1 Terra · Codex xhigh · Full Access\n  Context 50% used'],
+    [50, '  GPT-6.1 Terra · Codex xhigh · Full Access ·\n  never · Context 49% used · 4.06M used · 创建\n  GitHub tag 发布 v0.5.4\n  ← for agents · ? for shortcuts'],
+  ] as const)('submits once from a %i-column bordered composer and dequeues only after the receipt', async (width, footer) => {
+    const border = '─'.repeat(width);
+    mocks.capture.mockResolvedValue(`${border}\n› \x1b[2mAsk Codex to do anything\x1b[0m\n${border}\n${footer}\n`);
+    mocks.cursor.mockResolvedValue({ x: 2, y: 1, width });
     mocks.status = { cliState: 'idle', workspaceId: 'ws', agentProviderId: 'codex' };
     mocks.receipt.mockResolvedValue({ received: false, completed: false });
     const queue = getInputQueue();
@@ -202,6 +206,19 @@ describe('queued terminal input delivery', () => {
     mocks.receipt.mockResolvedValue({ received: true, completed: false });
     await vi.advanceTimersByTimeAsync(500);
     expect(queue.snapshot('tab')).toMatchObject({ sending: false, messages: [], error: null });
+  });
+  it('retains the first message across retries when an unknown notification follows a wide footer', async () => {
+    const border = '─'.repeat(50);
+    mocks.status = { cliState: 'idle', workspaceId: 'ws', agentProviderId: 'codex' };
+    mocks.cursor.mockResolvedValue({ x: 2, y: 1, width: 50 });
+    mocks.capture.mockResolvedValue(`${border}\n› \n${border}\n  GPT-6.1 Terra · Codex xhigh · Full Access ·\n  never · Context 49% used · 4.06M used · 创建\n  Network error · retrying\n  ? for shortcuts`);
+    const queue = getInputQueue();
+    queue.enqueue({ tabId: 'tab', workspaceId: 'ws', sessionName: 'session', provider: 'codex' }, { id: 'first', text: 'message', attachments: [] });
+    await vi.advanceTimersByTimeAsync(12_000);
+    await queue.flush('tab', true);
+    expect(queue.snapshot('tab')).toMatchObject({ error: 'terminalNotReady', messages: [{ id: 'first' }] });
+    expect(mocks.paste).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
   });
   it('rechecks a transient unknown after five seconds and submits once when idle', async () => {
     mocks.status = { cliState: 'idle', workspaceId: 'ws', agentProviderId: 'codex' };
