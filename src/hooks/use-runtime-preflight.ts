@@ -14,7 +14,7 @@ export const useRuntimePreflight = (): IUseRuntimePreflight => {
   const fetchStatus = useCallback(async (method: 'GET' | 'POST') => {
     setChecking(true);
     try {
-      const res = await fetch('/api/preflight/runtime', { method });
+      const res = await fetch('/api/preflight/local-runtime', { method });
       const data: IRuntimePreflightResult = await res.json();
       setStatus(data);
     } catch {

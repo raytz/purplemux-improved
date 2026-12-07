@@ -5,5 +5,12 @@
   "ptyError": "터미널 시작 실패",
   "disconnected": "연결 끊김",
   "reconnect": "다시 연결",
-  "terminalDisconnected": "터미널 연결이 끊어졌습니다"
+  "terminalDisconnected": "터미널 연결이 끊어졌습니다",
+  "nodeUnreachable": "원격 노드에 연결할 수 없습니다",
+  "nodeAuthFailed": "원격 노드가 토큰을 거부했습니다",
+  "nodeAccessDenied": "원격 노드가 이 원본 주소를 허용하지 않습니다",
+  "nodeTimeout": "원격 노드 응답 시간이 초과되었습니다",
+  "nodeBadResponse": "원격 노드가 예기치 않은 응답을 반환했습니다",
+  "nodeBackpressure": "원격 노드가 느려 입력을 받을 수 없습니다",
+  "nodeError": "원격 노드 연결에 실패했습니다"
 }

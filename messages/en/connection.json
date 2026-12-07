@@ -5,5 +5,12 @@
   "ptyError": "Terminal start failed",
   "disconnected": "Disconnected",
   "reconnect": "Reconnect",
-  "terminalDisconnected": "Terminal disconnected"
+  "terminalDisconnected": "Terminal disconnected",
+  "nodeUnreachable": "Remote node is unreachable",
+  "nodeAuthFailed": "Remote node rejected the token",
+  "nodeAccessDenied": "Remote node does not allow this source address",
+  "nodeTimeout": "Remote node timed out",
+  "nodeBadResponse": "Remote node returned an unexpected response",
+  "nodeBackpressure": "Remote node is too slow to accept input",
+  "nodeError": "Remote node connection failed"
 }

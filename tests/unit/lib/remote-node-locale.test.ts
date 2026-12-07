@@ -27,10 +27,52 @@ describe('remote node locale handling', () => {
     expect(useConfigStore.getState().locale).toBe('zh-CN');
   });
 
+  it('recognizes a projected remote config before active-node hydration completes', () => {
+    useConfigStore.setState({ locale: 'zh-CN', notificationsEnabled: true });
+
+    useConfigStore.getState().hydrate({
+      appTheme: 'remote-theme',
+      remote: true,
+    });
+
+    expect(useConfigStore.getState().locale).toBe('zh-CN');
+    expect(useConfigStore.getState().notificationsEnabled).toBe(true);
+    expect(useConfigStore.getState().appTheme).toBe('remote-theme');
+  });
+
+
+  it('keeps local-only configuration out of remote runtime hydration', () => {
+    useConfigStore.setState({
+      appTheme: 'local-theme',
+      codexEnvironment: { ANTHROPIC_AUTH_TOKEN: 'local-secret' },
+      notificationsEnabled: true,
+      editorUrl: 'http://local-editor',
+      locale: 'zh-CN',
+    });
+    useRemoteNodeStore.getState().setActiveNode(node.id, node);
+
+    useConfigStore.getState().hydrate({
+      appTheme: 'remote-theme',
+      codexEnvironment: { ANTHROPIC_AUTH_TOKEN: 'remote-secret' },
+      notificationsEnabled: false,
+      editorUrl: 'http://remote-editor',
+      locale: 'en',
+      fontSize: 'large',
+      updatedAt: '2300-01-03T00:00:00.000Z',
+    });
+
+    const state = useConfigStore.getState();
+    expect(state.appTheme).toBe('remote-theme');
+    expect(state.fontSize).toBe('large');
+    expect(state.codexEnvironment).toEqual({ ANTHROPIC_AUTH_TOKEN: 'local-secret' });
+    expect(state.notificationsEnabled).toBe(true);
+    expect(state.editorUrl).toBe('http://local-editor');
+    expect(state.locale).toBe('zh-CN');
+  });
   it('applies locale changes from the local instance', () => {
     useConfigStore.setState({ locale: 'zh-CN' });
 
-    useConfigStore.getState().hydrate({ locale: 'ja', updatedAt: '2099-01-02T00:00:00.000Z' });
+    useConfigStore.getState().hydrate({ locale: 'ja', updatedAt: '2400-01-01T00:00:00.000Z' });
 
     expect(useConfigStore.getState().locale).toBe('ja');
   });

@@ -167,3 +167,49 @@ AUTH_PASSWORD=<A 的登录口令> node .specs/v22/changes/remote-node-chaining/r
 未覆盖：删除后 toast 的实际视觉、RHF 表单的浏览器交互、xterm 交互与多标签一致性仍需浏览器验收；本轮只验证到接口、SSR 与协议层。
 
 验收结束后已停止 A、B 与 SSH 隧道，删除两侧隔离 HOME、源码副本与临时文件；dev-computer 的既有实例未受影响。
+
+## 第三轮代码审查修复复验（2026-12-07）
+
+第三轮提出的 14 项 Important 问题已全部修复，明细见 [build.md](./build.md)。本轮在 rebase 到 `origin/main`（含 `basePath` 支持）后执行：
+
+| 检查 | 结果 |
+| --- | --- |
+| `pnpm tsc --noEmit` | 通过，退出码 0 |
+| `pnpm lint` | 通过（仅 Browserslist 数据过期提示） |
+| `pnpm test`（全量） | 通过：`Test Files 277 passed | 1 skipped (278)`，`Tests 2796 passed | 15 skipped (2811)`；CLI 测试 175/175 |
+| `pnpm build` | 通过：路由表含 `/api/config/locale`，`dist/server.js` 1.56 MB |
+| 远程节点相关测试（重点复跑） | 通过：协议、客户端、代理、WS、注册表、首屏、locale、CLI token 用例 |
+
+本轮新增的自动化覆盖：
+
+| 行为 | 测试 |
+| --- | --- |
+| 字节长度不符的 token 不抛异常并返回 `false` | `tests/unit/lib/cli-token.test.ts` |
+| 非 Latin-1 token 被拒绝，`\x80`–`\xff` 被接受 | `remote-node-protocol.test.ts` |
+| 来源地址过滤（`text/plain 403`）映射 `NODE_ACCESS_DENIED` | `remote-node-proxy.test.ts`、`remote-node-client.test.ts` |
+| `304` 原样透传 | `remote-node-proxy.test.ts` |
+| `/api/config` 与 `/api/sync` 投影，不暴露 Agent 凭据 | `remote-node-proxy.test.ts`、`remote-node-proxy-ws.test.ts` |
+| 200 但 `apiVersion` 非法的 peer 信息判定不兼容 | `remote-node-client.test.ts` |
+| 并发读取不覆盖较新的写入 | `remote-nodes.test.ts` |
+| 远程 hydrate 保留本机 env/通知/编辑器/locale，仅应用外观 | `remote-node-locale.test.ts` |
+| 远程离线首屏不伪造认证状态 | `remote-node-page.test.ts` |
+
+未执行：本轮未重新运行双实例实机验收（需要 A/B 两台机器与隧道），也未做浏览器验收。因此 `basePath` 部署、IPv6 节点地址、远程模式关闭认证/通知分区的界面表现，以及终端对 `4001`/`node-*` 关闭原因的显示，只有单元测试与源码检查支撑，没有实机结论。
+
+## 整体复审复验（2026-12-07）
+
+后台整体审查补充发现 7 项边界问题，均已修复并重新检查：
+
+| 检查 | 结果 |
+| --- | --- |
+| `pnpm tsc --noEmit` | 通过，退出码 0 |
+| `pnpm lint` | 通过；仅 Browserslist 数据过期提示 |
+| 远程节点、API 节点、basePath、终端关闭处理与配置相关重点测试 | 通过：14 个文件、105 个用例 |
+| `pnpm build` | 通过：`dist/server.js` 1.56 MB |
+| `pnpm vitest run`（全量） | 通过：`Test Files 278 passed | 1 skipped (279)`，`Tests 2802 passed | 15 skipped (2817)`。同日的另一轮并行运行中 `terminal-keys-ui` 与 `terminal-write-queue` 出现 12 个超时失败，这两个文件单独运行全部通过（18/18），属于该套件既有的超时波动，与本次远程节点改动无关 |
+
+修复覆盖：Codex launch args 本机隔离、远程 Agent/System 设置隔离、历史非法 token 保留、WS close reason 字节限制、远程配置标记（`remote: true`）与对应 hydrate 行为、注册表不可读提示、TAB token，以及本轮深度审查的 13 项（tmux 重置本机化、远程不提供本机安装、元数据 IPv6 拦截、瞬时故障重连、握手缓冲字节预算、写入失败提示、配置响应大小上限、写操作信封、preflight 统一跳过、工具检查页本机 preflight、外部侧边栏项过滤、概览按可见性刷新、`proxy-*` 头丢弃）。
+
+过程中的返工：早期用“缺少本机字段”推断远程 payload，导致 `codex-environment-store` 与 `region-typography` 的既有用例失败；改为显式 `remote: true` 标记后，全量测试恢复通过。
+
+第三轮修复后的双实例实机验收和浏览器验收仍未执行。

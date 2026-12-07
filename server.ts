@@ -55,6 +55,15 @@ const resolveRemoteNode = async (request: IncomingMessage): Promise<IRemoteNode 
   return getRemoteNode(nodeId);
 };
 
+const withUpgradeGuard = (
+  handler: (request: IncomingMessage, socket: import('stream').Duplex, head: Buffer) => Promise<void>,
+) => (request: IncomingMessage, socket: import('stream').Duplex, head: Buffer) => {
+  handler(request, socket, head).catch((error) => {
+    log.error({ err: error }, 'WebSocket upgrade failed');
+    if (!socket.destroyed) socket.destroy();
+  });
+};
+
 const rejectUnauthorized = (res: ServerResponse) => {
   res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify({ error: 'Unauthorized', code: 'UNAUTHORIZED' }));
@@ -65,8 +74,8 @@ const tryRemoteHttpProxy = async (
   res: ServerResponse,
   port: number,
 ): Promise<boolean> => {
-  if (!req.url?.startsWith('/api/')) return false;
-  const pathname = new URL(req.url, `http://localhost:${port}`).pathname;
+  if (!req.url) return false;
+  const pathname = stripBase(new URL(req.url, `http://localhost:${port}`).pathname);
   if (!isRemoteProxyPath(pathname)) return false;
   const node = await resolveRemoteNode(req);
   if (!node) return false;
@@ -334,7 +343,7 @@ const startDev = async (port: number, appDir: string, bindHost: string): Promise
 
   const wsServers = createWsServers();
 
-  server.on('upgrade', async (request, socket, head) => {
+  server.on('upgrade', withUpgradeGuard(async (request, socket, head) => {
     if (!isRequestAllowed(request.socket.remoteAddress)) {
       rejectSocket(socket);
       return;
@@ -370,7 +379,7 @@ const startDev = async (port: number, appDir: string, bindHost: string): Promise
     } else {
       upgrade(request, socket, head);
     }
-  });
+  }));
 
   const shutdown = async () => {
     await getScheduledTaskScheduler().stop();
@@ -428,7 +437,7 @@ const startProd = async (port: number, appDir: string, bindHost: string): Promis
 
   const wsServers = createWsServers();
 
-  server.on('upgrade', async (request, socket, head) => {
+  server.on('upgrade', withUpgradeGuard(async (request, socket, head) => {
     if (!isRequestAllowed(request.socket.remoteAddress)) {
       rejectSocket(socket);
       return;
@@ -459,7 +468,7 @@ const startProd = async (port: number, appDir: string, bindHost: string): Promis
     } else {
       proxyUpgrade(request, socket, head, internalPort);
     }
-  });
+  }));
 
   const shutdown = async () => {
     await getScheduledTaskScheduler().stop();

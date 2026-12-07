@@ -55,6 +55,7 @@ const CheatSheetDialog = dynamic(
 );
 import { useSelectWorkspace } from '@/hooks/use-sidebar-actions';
 import useSidebarItems from '@/hooks/use-sidebar-items';
+import { useIsRemoteMode } from '@/hooks/use-remote-node-store';
 import useWorkspaceLayouts from '@/hooks/use-workspace-layouts';
 import useWebviewStore from '@/hooks/use-webview-store';
 import IconRenderer from '@/components/features/settings/icon-renderer';
@@ -99,6 +100,13 @@ const Sidebar = () => {
   const sessionsBadge = attentionCount + busyCount;
   const selectWorkspace = useSelectWorkspace();
   const { items: sidebarItems } = useSidebarItems();
+  const isRemote = useIsRemoteMode();
+  // The webview layer is not mounted in remote mode, so an external item would
+  // blank the content area without anything taking its place.
+  const visibleSidebarItems = useMemo(
+    () => sidebarItems.filter((item) => !(isRemote && (item.url.startsWith('http://') || item.url.startsWith('https://')))),
+    [sidebarItems, isRemote],
+  );
   const activeWebviewId = useWebviewStore((s) => s.activeId);
   const workspaceLayouts = useWorkspaceLayouts();
   const workspaceTabs = useMemo(() => {
@@ -727,7 +735,7 @@ const Sidebar = () => {
 
           <div className="flex items-center justify-between px-2 pb-2">
             <div className="flex items-center gap-0.5">
-              {sidebarItems.map((item) => {
+              {visibleSidebarItems.map((item) => {
                 const isExternal = item.url.startsWith('http://') || item.url.startsWith('https://');
                 const isActive = isExternal
                   ? activeWebviewId === item.id

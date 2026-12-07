@@ -47,7 +47,8 @@
     "loadFailed": "Falha ao carregar os nós remotos",
     "saveFailed": "Falha ao salvar o nó remoto",
     "deleteFailed": "Falha ao excluir o nó remoto",
-    "httpStatus": "Falha na solicitação (HTTP {status})"
+    "httpStatus": "Falha na solicitação (HTTP {status})",
+    "accessDenied": "O nó remoto não permite este endereço de origem"
   },
   "localOnlyNotice": "Esta seção se aplica apenas à instância local."
 }

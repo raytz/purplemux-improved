@@ -47,7 +47,8 @@
     "loadFailed": "Échec du chargement des nœuds distants",
     "saveFailed": "Échec de l'enregistrement du nœud distant",
     "deleteFailed": "Échec de la suppression du nœud distant",
-    "httpStatus": "Échec de la requête (HTTP {status})"
+    "httpStatus": "Échec de la requête (HTTP {status})",
+    "accessDenied": "Le nœud distant n'autorise pas cette adresse source"
   },
   "localOnlyNotice": "Cette section s'applique uniquement à l'instance locale."
 }

@@ -55,6 +55,7 @@ const ERROR_KEYS: Record<TNodeErrorCode, string> = {
   NODE_UNREACHABLE: 'errors.unreachable',
   NODE_TIMEOUT: 'errors.timeout',
   NODE_AUTH_FAILED: 'errors.authFailed',
+  NODE_ACCESS_DENIED: 'errors.accessDenied',
   NODE_INCOMPATIBLE: 'errors.incompatible',
   NODE_BAD_RESPONSE: 'errors.badResponse',
 };

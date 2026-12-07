@@ -5,5 +5,12 @@
   "ptyError": "终端启动失败",
   "disconnected": "已断开连接",
   "reconnect": "重新连接",
-  "terminalDisconnected": "终端连接已断开"
+  "terminalDisconnected": "终端连接已断开",
+  "nodeUnreachable": "无法连接远程节点",
+  "nodeAuthFailed": "远程节点拒绝了 token",
+  "nodeAccessDenied": "远程节点不允许此来源地址",
+  "nodeTimeout": "远程节点响应超时",
+  "nodeBadResponse": "远程节点返回了意外响应",
+  "nodeBackpressure": "远程节点响应过慢，无法接收输入",
+  "nodeError": "远程节点连接失败"
 }

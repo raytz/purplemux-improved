@@ -19,9 +19,15 @@ export interface IActiveNodeResponse {
   node: IRemoteNodePublic | null;
 }
 
+const OVERVIEW_VISIBLE_INTERVAL_MS = 5000;
+const OVERVIEW_HIDDEN_INTERVAL_MS = 15000;
+
 export const useNodesOverview = () =>
   useSWR<INodesOverview>('/api/nodes/overview', fetcher, {
-    refreshInterval: 15000,
+    refreshInterval: () => (typeof document !== 'undefined' && document.visibilityState === 'hidden'
+      ? OVERVIEW_HIDDEN_INTERVAL_MS
+      : OVERVIEW_VISIBLE_INTERVAL_MS),
+    refreshWhenHidden: true,
     revalidateOnFocus: true,
     dedupingInterval: 5000,
     shouldRetryOnError: false,

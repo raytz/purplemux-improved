@@ -92,10 +92,11 @@ const Index = ({ initialConfig, initialQuickPrompts, initialSidebarItems, remote
 
 Index.getLayout = getPageShellLayout;
 
-export const getServerSideProps: GetServerSideProps<IIndexProps> = async (context) =>
-  requireAuth<IIndexProps>(context, async () => {
-    const nodeId = context.req.cookies[NODE_COOKIE];
-    const lookup = nodeId && isValidNodeId(nodeId) ? await lookupRemoteNode(nodeId) : null;
+export const getServerSideProps: GetServerSideProps<IIndexProps> = async (context) => {
+  const nodeId = context.req.cookies[NODE_COOKIE];
+  const lookup = nodeId && isValidNodeId(nodeId) ? await lookupRemoteNode(nodeId) : null;
+
+  return requireAuth<IIndexProps>(context, async () => {
     const node = lookup?.node ?? null;
 
     if (node) {
@@ -137,6 +138,7 @@ export const getServerSideProps: GetServerSideProps<IIndexProps> = async (contex
       messages,
     };
     return { props };
-  });
+  }, { skipPreflight: Boolean(lookup?.node) });
+};
 
 export default Index;

@@ -8,6 +8,8 @@ import type { TGitAskProvider, TNoteSummaryProvider } from '@/lib/config-store';
 import { DEFAULT_LINE_HEIGHT } from '@/lib/terminal-line-height';
 import { AGENT_ENVIRONMENT_KEYS, type TAgentEnvironment } from '@/lib/agent-environment';
 import useRemoteNodeStore from '@/hooks/use-remote-node-store';
+import { toast } from 'sonner';
+import { t } from '@/lib/i18n';
 
 export type { TToastPosition } from '@/lib/toast-position';
 export type { TGitAskProvider, TNoteSummaryProvider } from '@/lib/config-store';
@@ -21,6 +23,8 @@ export const DEFAULT_TOAST_POSITION_MOBILE: TToastPosition = 'top-center';
 
 export interface IConfigInitialData {
   updatedAt?: string;
+  /** Set on payloads that only carry the remote node's appearance settings. */
+  remote?: boolean;
   codexEnvironment?: TAgentEnvironment;
   claudeEnvironment?: TAgentEnvironment;
   appTheme?: string | null;
@@ -143,20 +147,31 @@ const initialConfig = {
   bindHostIsLocal: false,
 };
 
-const saveConfig = (updates: Record<string, unknown>) => {
-  fetch('/api/config', {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(updates),
-  }).catch((err) => {
-    console.log(`[config-store] update failed: ${err instanceof Error ? err.message : err}`);
-  });
-};
-
 let configSync: Promise<void> | null = null;
 let configUpdatedAt = '';
 
-const useConfigStore = create<IConfigState>((set, get) => ({
+const useConfigStore = create<IConfigState>((set, get) => {
+  const saveConfig = (updates: Record<string, unknown>) => {
+    fetch('/api/config', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(updates),
+    })
+      .then(async (response) => {
+        if (response.ok) return;
+        // The remote node answers failed writes with 502/504; the optimistic value
+        // must not stay on screen as if it had been saved.
+        const data = await response.json().catch(() => null);
+        throw new Error((data as { error?: string } | null)?.error ?? `HTTP ${response.status}`);
+      })
+      .catch((err) => {
+        toast.error(t('settings', 'saveFailed'));
+        void get().syncConfig();
+        console.log(`[config-store] update failed: ${err instanceof Error ? err.message : err}`);
+      });
+  };
+
+  return {
   appTheme: null,
   terminalTheme: null,
   commitMessagePrompt: GIT_GENERATION_PROMPTS.commitMessagePrompt.defaultPrompt,
@@ -232,39 +247,41 @@ const useConfigStore = create<IConfigState>((set, get) => ({
   hydrate: (data) => {
     if (data.updatedAt && configUpdatedAt && data.updatedAt <= configUpdatedAt) return;
     configUpdatedAt = data.updatedAt ?? '';
+    const isRemote = useRemoteNodeStore.getState().activeNodeId !== null || data.remote === true;
+    const current = get();
 
     set({
-      appTheme: data.appTheme ?? null,
-      terminalTheme: data.terminalTheme ?? null,
-      branchNameProvider: data.branchNameProvider === 'codex' ? 'codex' : 'claude',
-      branchNamePrompt: data.branchNamePrompt ?? DEFAULT_BRANCH_NAME_PROMPT,
-      commitMessagePrompt: data.commitMessagePrompt ?? GIT_GENERATION_PROMPTS.commitMessagePrompt.defaultPrompt,
-      reviewDescriptionPrompt: data.reviewDescriptionPrompt ?? GIT_GENERATION_PROMPTS.reviewDescriptionPrompt.defaultPrompt,
-      codexEnvironment: data.codexEnvironment ?? {},
-      claudeEnvironment: data.claudeEnvironment ?? {},
-      dangerouslySkipPermissions: data.dangerouslySkipPermissions ?? false,
-      claudeShowTerminal: data.claudeShowTerminal ?? true,
-      gitAskProvider: data.gitAskProvider === 'codex' ? 'codex' : 'claude',
-      noteSummaryProvider: data.noteSummaryProvider === 'codex' ? 'codex' : 'claude',
-      editorUrl: data.editorUrl ?? '',
-      editorPreset: data.editorPreset ?? 'code-server',
-      notificationsEnabled: data.notificationsEnabled ?? true,
-      toastOnCompleteEnabled: data.toastOnCompleteEnabled ?? true,
-      toastDuration: data.toastDuration ?? DEFAULT_TOAST_DURATION,
-      toastPositionDesktop: data.toastPositionDesktop ?? DEFAULT_TOAST_POSITION_DESKTOP,
-      toastPositionMobile: data.toastPositionMobile ?? DEFAULT_TOAST_POSITION_MOBILE,
-      hasAuthPassword: data.hasAuthPassword ?? false,
-      locale: useRemoteNodeStore.getState().activeNodeId !== null ? get().locale : data.locale ?? 'en',
-      customCSS: data.customCSS ?? '',
-      regionTypography: isValidRegionTypography(data.regionTypography) ? data.regionTypography : {},
-      fontSize: data.fontSize ?? 'normal',
-      lineHeight: data.lineHeight ?? 'normal',
-      lineHeightCustom: data.lineHeightCustom ?? DEFAULT_LINE_HEIGHT,
-      terminalKeyBar: data.terminalKeyBar ?? 'auto',
-      systemResourcesEnabled: data.systemResourcesEnabled ?? true,
-      networkAccess: data.networkAccess ?? 'all',
-      hostEnvLocked: data.hostEnvLocked ?? get().hostEnvLocked,
-      bindHostIsLocal: data.bindHostIsLocal ?? get().bindHostIsLocal,
+      appTheme: data.appTheme ?? (isRemote ? current.appTheme : null),
+      terminalTheme: data.terminalTheme ?? (isRemote ? current.terminalTheme : null),
+      branchNameProvider: isRemote ? current.branchNameProvider : data.branchNameProvider === 'codex' ? 'codex' : 'claude',
+      branchNamePrompt: isRemote ? current.branchNamePrompt : data.branchNamePrompt ?? DEFAULT_BRANCH_NAME_PROMPT,
+      commitMessagePrompt: isRemote ? current.commitMessagePrompt : data.commitMessagePrompt ?? GIT_GENERATION_PROMPTS.commitMessagePrompt.defaultPrompt,
+      reviewDescriptionPrompt: isRemote ? current.reviewDescriptionPrompt : data.reviewDescriptionPrompt ?? GIT_GENERATION_PROMPTS.reviewDescriptionPrompt.defaultPrompt,
+      codexEnvironment: isRemote ? current.codexEnvironment : data.codexEnvironment ?? {},
+      claudeEnvironment: isRemote ? current.claudeEnvironment : data.claudeEnvironment ?? {},
+      dangerouslySkipPermissions: isRemote ? current.dangerouslySkipPermissions : data.dangerouslySkipPermissions ?? false,
+      claudeShowTerminal: isRemote ? current.claudeShowTerminal : data.claudeShowTerminal ?? true,
+      gitAskProvider: isRemote ? current.gitAskProvider : data.gitAskProvider === 'codex' ? 'codex' : 'claude',
+      noteSummaryProvider: isRemote ? current.noteSummaryProvider : data.noteSummaryProvider === 'codex' ? 'codex' : 'claude',
+      editorUrl: isRemote ? current.editorUrl : data.editorUrl ?? '',
+      editorPreset: isRemote ? current.editorPreset : data.editorPreset ?? 'code-server',
+      notificationsEnabled: isRemote ? current.notificationsEnabled : data.notificationsEnabled ?? true,
+      toastOnCompleteEnabled: isRemote ? current.toastOnCompleteEnabled : data.toastOnCompleteEnabled ?? true,
+      toastDuration: isRemote ? current.toastDuration : data.toastDuration ?? DEFAULT_TOAST_DURATION,
+      toastPositionDesktop: isRemote ? current.toastPositionDesktop : data.toastPositionDesktop ?? DEFAULT_TOAST_POSITION_DESKTOP,
+      toastPositionMobile: isRemote ? current.toastPositionMobile : data.toastPositionMobile ?? DEFAULT_TOAST_POSITION_MOBILE,
+      hasAuthPassword: isRemote ? current.hasAuthPassword : data.hasAuthPassword ?? false,
+      locale: isRemote ? current.locale : data.locale ?? 'en',
+      customCSS: data.customCSS ?? (isRemote ? current.customCSS : ''),
+      regionTypography: isValidRegionTypography(data.regionTypography) ? data.regionTypography : isRemote ? current.regionTypography : {},
+      fontSize: data.fontSize ?? (isRemote ? current.fontSize : 'normal'),
+      lineHeight: data.lineHeight ?? (isRemote ? current.lineHeight : 'normal'),
+      lineHeightCustom: data.lineHeightCustom ?? (isRemote ? current.lineHeightCustom : DEFAULT_LINE_HEIGHT),
+      terminalKeyBar: data.terminalKeyBar ?? (isRemote ? current.terminalKeyBar : 'auto'),
+      systemResourcesEnabled: isRemote ? current.systemResourcesEnabled : data.systemResourcesEnabled ?? true,
+      networkAccess: isRemote ? current.networkAccess : data.networkAccess ?? 'all',
+      hostEnvLocked: isRemote ? current.hostEnvLocked : data.hostEnvLocked ?? get().hostEnvLocked,
+      bindHostIsLocal: isRemote ? current.bindHostIsLocal : data.bindHostIsLocal ?? get().bindHostIsLocal,
     });
   },
 
@@ -411,6 +428,7 @@ const useConfigStore = create<IConfigState>((set, get) => ({
     set({ networkAccess: value });
     saveConfig({ networkAccess: value });
   },
-}));
+  };
+});
 
 export default useConfigStore;

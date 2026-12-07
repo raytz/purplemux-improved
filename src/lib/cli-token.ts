@@ -42,8 +42,10 @@ export const getCliToken = (): string => {
 export const verifyTokenValue = (value: string | null | undefined): boolean => {
   if (!value) return false;
   const expected = getCliToken();
-  if (value.length !== expected.length) return false;
-  return timingSafeEqual(Buffer.from(value), Buffer.from(expected));
+  const actual = Buffer.from(value);
+  const target = Buffer.from(expected);
+  if (actual.length !== target.length) return false;
+  return timingSafeEqual(actual, target);
 };
 
 export const verifyCliToken = (req: NextApiRequest): boolean => {

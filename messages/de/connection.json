@@ -5,5 +5,12 @@
   "ptyError": "Terminal konnte nicht gestartet werden",
   "disconnected": "Verbindung getrennt",
   "reconnect": "Erneut verbinden",
-  "terminalDisconnected": "Terminalverbindung getrennt"
+  "terminalDisconnected": "Terminalverbindung getrennt",
+  "nodeUnreachable": "Remote-Knoten ist nicht erreichbar",
+  "nodeAuthFailed": "Remote-Knoten hat das Token abgelehnt",
+  "nodeAccessDenied": "Remote-Knoten erlaubt diese Quelladresse nicht",
+  "nodeTimeout": "Zeitüberschreitung beim Remote-Knoten",
+  "nodeBadResponse": "Remote-Knoten hat eine unerwartete Antwort zurückgegeben",
+  "nodeBackpressure": "Remote-Knoten ist zu langsam für Eingaben",
+  "nodeError": "Verbindung zum Remote-Knoten fehlgeschlagen"
 }

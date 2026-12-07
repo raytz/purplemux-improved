@@ -47,7 +47,8 @@
     "loadFailed": "No se pudieron cargar los nodos remotos",
     "saveFailed": "No se pudo guardar el nodo remoto",
     "deleteFailed": "No se pudo eliminar el nodo remoto",
-    "httpStatus": "Error en la solicitud (HTTP {status})"
+    "httpStatus": "Error en la solicitud (HTTP {status})",
+    "accessDenied": "El nodo remoto no permite esta dirección de origen"
   },
   "localOnlyNotice": "Esta sección se aplica solo a la instancia local."
 }

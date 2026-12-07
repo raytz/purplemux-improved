@@ -45,6 +45,9 @@ interface IRequestOptions {
 const isTimeoutError = (error: unknown): boolean =>
   error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
 
+const isAccessFilterRejection = (response: Response): boolean =>
+  response.status === 403 && (response.headers.get('content-type') ?? '').startsWith('text/plain');
+
 const requestJson = async (
   node: IRemoteNode,
   path: string,
@@ -72,8 +75,14 @@ const requestJson = async (
     throw new RemoteNodeClientError(nodeError('NODE_UNREACHABLE', 'Remote node is unreachable'));
   }
 
+  if (isAccessFilterRejection(response)) {
+    throw new RemoteNodeClientError(
+      nodeError('NODE_ACCESS_DENIED', 'Remote node does not allow this source address'),
+      response.status,
+    );
+  }
   if (response.status === 401 || response.status === 403) {
-    throw new RemoteNodeClientError(nodeError('NODE_AUTH_FAILED', 'Remote node rejected the token'));
+    throw new RemoteNodeClientError(nodeError('NODE_AUTH_FAILED', 'Remote node rejected the token'), response.status);
   }
   if (response.status >= 300 && response.status < 400) {
     throw new RemoteNodeClientError(nodeError('NODE_BAD_RESPONSE', 'Remote node returned a redirect'), response.status);
@@ -109,7 +118,9 @@ export const fetchPeerInfo = async (
     throw error;
   }
   if (!isRecord(data) || typeof data.version !== 'string' || typeof data.apiVersion !== 'number') {
-    throw new RemoteNodeClientError(nodeError('NODE_BAD_RESPONSE', 'Remote node returned invalid peer info'));
+    throw new RemoteNodeClientError(
+      nodeError('NODE_INCOMPATIBLE', 'Remote node does not expose a valid chaining protocol'),
+    );
   }
   if (data.apiVersion !== NODE_API_VERSION) {
     throw new RemoteNodeClientError(nodeError('NODE_INCOMPATIBLE', 'Remote node protocol version is not supported'));

@@ -5,5 +5,12 @@
   "ptyError": "Terminal başlatılamadı",
   "disconnected": "Bağlantı kesildi",
   "reconnect": "Yeniden bağlan",
-  "terminalDisconnected": "Terminal bağlantısı kesildi"
+  "terminalDisconnected": "Terminal bağlantısı kesildi",
+  "nodeUnreachable": "Uzak düğüme ulaşılamıyor",
+  "nodeAuthFailed": "Uzak düğüm token'ı reddetti",
+  "nodeAccessDenied": "Uzak düğüm bu kaynak adresine izin vermiyor",
+  "nodeTimeout": "Uzak düğüm zaman aşımına uğradı",
+  "nodeBadResponse": "Uzak düğüm beklenmeyen bir yanıt döndürdü",
+  "nodeBackpressure": "Uzak düğüm girişi kabul edemeyecek kadar yavaş",
+  "nodeError": "Uzak düğüm bağlantısı başarısız oldu"
 }

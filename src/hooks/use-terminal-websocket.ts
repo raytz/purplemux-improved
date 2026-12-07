@@ -18,6 +18,26 @@ const RECONNECT_DELAYS = [1000, 2000, 4000, 8000, 16000];
 const MAX_RETRIES = 5;
 const HEARTBEAT_INTERVAL = 30_000;
 const CLIENT_ID_PREFIX = 'pt-ws-cid-';
+const NODE_FAILURE_CLOSE_CODE = 4001;
+const NODE_DISCONNECT_REASONS = new Set<string>([
+  'node-unreachable',
+  'node-auth-failed',
+  'node-access-denied',
+  'node-timeout',
+  'node-bad-response',
+  'node-backpressure',
+  'node-error',
+]);
+
+// Transport hiccups are worth retrying; deliberate rejections (bad token, blocked
+// source address, broken handshake) would fail the same way on every attempt.
+const TRANSIENT_NODE_REASONS = new Set<string>([
+  'node-unreachable',
+  'node-timeout',
+  'node-backpressure',
+  'node-closed',
+  'node-error',
+]);
 
 const getOrCreateClientId = (sessionName: string): string => {
   const key = `${CLIENT_ID_PREFIX}${sessionName}`;
@@ -147,6 +167,17 @@ const useTerminalWebSocket = ({
           setStatus('session-ended');
           callbacksRef.current.onSessionEnded?.();
           return;
+        }
+
+        if (event.code === NODE_FAILURE_CLOSE_CODE) {
+          const reason = NODE_DISCONNECT_REASONS.has(event.reason)
+            ? event.reason
+            : 'node-error';
+          setDisconnectReason(reason as TDisconnectReason);
+          if (!TRANSIENT_NODE_REASONS.has(event.reason)) {
+            setStatus('disconnected');
+            return;
+          }
         }
 
         if (event.code === 1011) {

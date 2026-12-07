@@ -47,7 +47,8 @@
     "loadFailed": "加载远程节点失败",
     "saveFailed": "保存远程节点失败",
     "deleteFailed": "删除远程节点失败",
-    "httpStatus": "请求失败（HTTP {status}）"
+    "httpStatus": "请求失败（HTTP {status}）",
+    "accessDenied": "远程节点不允许此来源地址"
   },
   "localOnlyNotice": "此设置仅作用于本机实例。"
 }

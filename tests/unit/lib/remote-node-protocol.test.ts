@@ -28,6 +28,10 @@ describe('remote node protocol', () => {
     expect(normalizeNodeBaseUrl('https://home.ts.net/purple')).toBeNull();
     expect(normalizeNodeBaseUrl('http://169.254.169.254')).toBeNull();
     expect(normalizeNodeBaseUrl('http://metadata.google.internal')).toBeNull();
+    expect(normalizeNodeBaseUrl('http://[::ffff:169.254.169.254]')).toBeNull();
+    expect(normalizeNodeBaseUrl('http://[::ffff:a9fe:a9fe]')).toBeNull();
+    expect(normalizeNodeBaseUrl('http://[fd00:ec2::254]')).toBeNull();
+    expect(normalizeNodeBaseUrl('http://[::1]:8022')).toBe('http://[::1]:8022');
   });
 
   it('normalizes names and tokens', () => {
@@ -37,6 +41,9 @@ describe('remote node protocol', () => {
     expect(normalizeNodeToken(' abc ')).toBe('abc');
     expect(normalizeNodeToken('abc\n')).toBe('abc');
     expect(normalizeNodeToken('ab\nc')).toBeNull();
+    expect(normalizeNodeToken('abc日本語')).toBeNull();
+    expect(normalizeNodeToken('abc\x80')).toBe('abc\x80');
+    expect(normalizeNodeToken('ab\tc')).toBe('ab\tc');
     expect(normalizeNodeToken('')).toBeNull();
   });
 
@@ -63,6 +70,9 @@ describe('remote node protocol', () => {
     expect(isLocalOnlyApiPath('/api/cli/tabs')).toBe(true);
     expect(isLocalOnlyApiPath('/api/health')).toBe(true);
     expect(isLocalOnlyApiPath('/api/config/locale')).toBe(true);
+    expect(isLocalOnlyApiPath('/api/codex/launch-args')).toBe(true);
+    expect(isLocalOnlyApiPath('/api/tmux/reset')).toBe(true);
+    expect(isLocalOnlyApiPath('/api/preflight/local-runtime')).toBe(true);
     expect(isLocalOnlyApiPath('/api/workspace')).toBe(false);
     expect(isLocalOnlyApiPath('/api/config')).toBe(false);
   });

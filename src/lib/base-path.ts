@@ -56,8 +56,13 @@ export const withBaseOnce = (path: string): string => {
 export const withoutBase = (path: string): string => {
   const base = getBasePath();
   if (!base) return path;
-  if (path === base) return '/';
-  return path.startsWith(`${base}/`) ? path.slice(base.length) || '/' : path;
+  // 请求里的 pathname 可能是 percent-encoded 形态，而 basePath 是原始形态。
+  const candidates = base === encodeURI(base) ? [base] : [base, encodeURI(base)];
+  for (const candidate of candidates) {
+    if (path === candidate) return '/';
+    if (path.startsWith(`${candidate}/`)) return path.slice(candidate.length) || '/';
+  }
+  return path;
 };
 
 /**

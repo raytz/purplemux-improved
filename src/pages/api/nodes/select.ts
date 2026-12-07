@@ -24,7 +24,8 @@ const handler = async (req: NextApiRequest, res: NextApiResponse) => {
     try {
       await fetchPeerInfo(node, { timeoutMs: SELECT_PEER_TIMEOUT_MS });
     } catch (error) {
-      if (error instanceof RemoteNodeClientError && error.code === 'NODE_INCOMPATIBLE') {
+      if (error instanceof RemoteNodeClientError
+        && (error.code === 'NODE_INCOMPATIBLE' || error.code === 'NODE_BAD_RESPONSE')) {
         const incompatible = error.toError();
         return res
           .status(NODE_ERROR_STATUS[incompatible.code])

@@ -39,6 +39,12 @@ beforeAll(async () => {
     lastUpstream = ws;
     lastToken = req.headers['x-pmux-token'] as string | undefined;
     ws.on('message', (data, isBinary) => ws.send(data, { binary: isBinary }));
+    if (req.url?.includes('config')) {
+      ws.send(JSON.stringify({
+        type: 'config',
+        config: { appTheme: 'dark', codexEnvironment: { ANTHROPIC_AUTH_TOKEN: 'remote-secret' } },
+      }));
+    }
   });
   await listen(upstream);
   upstreamPort = (upstream.address() as { port: number }).port;
@@ -61,8 +67,8 @@ afterAll(async () => {
   await new Promise<void>((resolve) => upstream.close(() => resolve()));
 });
 
-const connect = () => new Promise<WebSocket>((resolve, reject) => {
-  const client = new WebSocket(`ws://127.0.0.1:${gatewayPort}/api/terminal?session=s1`);
+const connect = (path = '/api/terminal?session=s1') => new Promise<WebSocket>((resolve, reject) => {
+  const client = new WebSocket(`ws://127.0.0.1:${gatewayPort}${path}`);
   client.once('open', () => resolve(client));
   client.once('error', reject);
 });
@@ -96,6 +102,13 @@ describe('remote websocket proxy', () => {
     expect(await closed).toBe(1000);
   });
 
+  it('projects config sync messages before sending them to the browser', async () => {
+    const client = await connect('/api/sync?config=1');
+    const message = await new Promise<string>((resolve) => client.once('message', (data) => resolve(data.toString())));
+    expect(JSON.parse(message)).toEqual({ type: 'config', config: { appTheme: 'dark', remote: true } });
+    client.close();
+  });
+
   it('closes the browser socket when the upstream rejects the token', async () => {
     rejectUpgrade = true;
     const client = await connect();
@@ -103,6 +116,6 @@ describe('remote websocket proxy', () => {
       client.once('close', (code, reason) => resolve({ code, reason: reason.toString() }));
     });
 
-    expect(await closed).toEqual({ code: 1011, reason: 'node-auth-failed' });
+    expect(await closed).toEqual({ code: 4001, reason: 'node-auth-failed' });
   });
 });

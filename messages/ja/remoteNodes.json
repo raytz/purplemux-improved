@@ -47,7 +47,8 @@
     "loadFailed": "リモートノードを読み込めませんでした",
     "saveFailed": "リモートノードを保存できませんでした",
     "deleteFailed": "リモートノードを削除できませんでした",
-    "httpStatus": "リクエストに失敗しました (HTTP {status})"
+    "httpStatus": "リクエストに失敗しました (HTTP {status})",
+    "accessDenied": "リモートノードはこの送信元アドレスを許可していません"
   },
   "localOnlyNotice": "この項目はローカルインスタンスにのみ適用されます。"
 }

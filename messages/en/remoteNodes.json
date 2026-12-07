@@ -47,7 +47,8 @@
     "loadFailed": "Failed to load remote nodes",
     "saveFailed": "Failed to save the remote node",
     "deleteFailed": "Failed to delete the remote node",
-    "httpStatus": "Request failed (HTTP {status})"
+    "httpStatus": "Request failed (HTTP {status})",
+    "accessDenied": "Remote node does not allow this source address"
   },
   "localOnlyNotice": "This section applies to the local instance only."
 }

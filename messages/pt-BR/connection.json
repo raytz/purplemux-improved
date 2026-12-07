@@ -5,5 +5,12 @@
   "ptyError": "Falha ao iniciar o terminal",
   "disconnected": "Desconectado",
   "reconnect": "Reconectar",
-  "terminalDisconnected": "Terminal desconectado"
+  "terminalDisconnected": "Terminal desconectado",
+  "nodeUnreachable": "O nó remoto está inacessível",
+  "nodeAuthFailed": "O nó remoto rejeitou o token",
+  "nodeAccessDenied": "O nó remoto não permite este endereço de origem",
+  "nodeTimeout": "O nó remoto expirou",
+  "nodeBadResponse": "O nó remoto retornou uma resposta inesperada",
+  "nodeBackpressure": "O nó remoto está lento demais para aceitar entrada",
+  "nodeError": "Falha na conexão com o nó remoto"
 }

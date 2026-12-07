@@ -13,6 +13,16 @@ interface IConnectionStatusProps {
   onReconnect: () => void;
 }
 
+const NODE_REASON_KEYS: Partial<Record<Exclude<TDisconnectReason, null>, string>> = {
+  'node-unreachable': 'nodeUnreachable',
+  'node-auth-failed': 'nodeAuthFailed',
+  'node-access-denied': 'nodeAccessDenied',
+  'node-timeout': 'nodeTimeout',
+  'node-bad-response': 'nodeBadResponse',
+  'node-backpressure': 'nodeBackpressure',
+  'node-error': 'nodeError',
+};
+
 const ConnectionStatus = ({
   status,
   retryCount,
@@ -55,7 +65,9 @@ const ConnectionStatus = ({
               ? t('maxConnections')
               : disconnectReason === 'pty-error'
                 ? t('ptyError')
-                : t('disconnected')}
+                : disconnectReason && NODE_REASON_KEYS[disconnectReason]
+                  ? t(NODE_REASON_KEYS[disconnectReason]!)
+                  : t('disconnected')}
           </span>
           <Button
             variant="ghost"

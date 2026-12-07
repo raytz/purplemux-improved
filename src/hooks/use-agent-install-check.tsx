@@ -13,6 +13,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import type { IRuntimePreflightResult } from '@/types/preflight';
+import { useIsRemoteMode } from '@/hooks/use-remote-node-store';
 
 export type TAgentInstallProvider = 'claude' | 'codex';
 
@@ -46,6 +47,7 @@ const fetchRuntimePreflight = async (): Promise<IRuntimePreflightResult | null> 
 export const useAgentInstallCheck = () => {
   const t = useTranslations('toolsRequired');
   const tc = useTranslations('common');
+  const isRemote = useIsRemoteMode();
   const [installTarget, setInstallTarget] = useState<IInstallTarget | null>(null);
   const [codexGuideOpen, setCodexGuideOpen] = useState(false);
   const [installPrompt, setInstallPrompt] = useState<IInstallPrompt | null>(null);
@@ -73,6 +75,17 @@ export const useAgentInstallCheck = () => {
       return false;
     }
 
+    // The agent runs on the remote node; installing it here would change the
+    // wrong machine.
+    if (isRemote) {
+      setInstallPrompt({
+        title: t('remoteAgentMissingTitle'),
+        description: t('remoteAgentMissingDescription'),
+        confirmLabel: tc('close'),
+      });
+      return false;
+    }
+
     if (status.claude.binaryPath) {
       setInstallPrompt({
         title: t('agentPathPromptTitle'),
@@ -94,7 +107,7 @@ export const useAgentInstallCheck = () => {
       label: t('installClaude'),
     });
     return false;
-  }, [t, tc]);
+  }, [t, tc, isRemote]);
 
   const handlePromptConfirm = useCallback(() => {
     if (!installPrompt?.action) {

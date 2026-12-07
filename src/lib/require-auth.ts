@@ -3,10 +3,21 @@ import { verifySessionToken, SESSION_COOKIE } from '@/lib/auth';
 import { getCachedPreflightStatus } from '@/lib/preflight';
 import { getConfig } from '@/lib/config-store';
 import { toPublicConfig } from '@/lib/public-config';
+import { NODE_COOKIE } from '@/lib/remote-node-protocol';
 
 interface IRequireAuthOptions {
   skipPreflight?: boolean;
 }
+
+// The agent and the tmux sessions live on the remote node, so A's local runtime
+// check must not send the user to /tools-required.
+const hasActiveRemoteNode = async (context: GetServerSidePropsContext): Promise<boolean> => {
+  const nodeId = context.req.cookies[NODE_COOKIE];
+  if (!nodeId) return false;
+  const { lookupRemoteNode } = await import('@/lib/remote-nodes');
+  const { node } = await lookupRemoteNode(nodeId);
+  return node !== null;
+};
 
 export const requireAuth = async <T extends Record<string, unknown>>(
   context: GetServerSidePropsContext,
@@ -18,7 +29,7 @@ export const requireAuth = async <T extends Record<string, unknown>>(
     return { redirect: { destination: '/login', permanent: false } };
   }
 
-  if (!options?.skipPreflight) {
+  if (!options?.skipPreflight && !(await hasActiveRemoteNode(context))) {
     const runtime = await getCachedPreflightStatus();
     if (!(runtime.tmux.installed && runtime.tmux.compatible && runtime.git.installed)) {
       const from = context.resolvedUrl || '/';

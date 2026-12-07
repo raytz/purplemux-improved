@@ -25,6 +25,7 @@ let evilHits = 0;
 let gatewayPort = 0;
 let upstreamStatus = 200;
 let upstreamHeaders: Record<string, string> = {};
+let upstreamBody: unknown = { ok: true };
 
 const node = (): IRemoteNode => ({
   id: 'node_abcdefgh1234',
@@ -53,7 +54,7 @@ beforeAll(async () => {
         body: Buffer.concat(chunks).toString('utf-8'),
       });
       res.writeHead(upstreamStatus, { 'content-type': 'application/json', ...upstreamHeaders });
-      res.end(JSON.stringify({ ok: true }));
+      res.end(JSON.stringify(upstreamBody));
     });
   });
   await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
@@ -76,6 +77,7 @@ beforeEach(() => {
   evilHits = 0;
   upstreamStatus = 200;
   upstreamHeaders = {};
+  upstreamBody = { ok: true };
 });
 
 afterAll(async () => {
@@ -128,7 +130,7 @@ describe('remote http proxy', () => {
     upstreamHeaders = { 'set-cookie': 'session-token=stolen; Path=/' };
     const response = await fetch(gatewayUrl('/api/config'));
     expect(response.headers.get('set-cookie')).toBeNull();
-    expect(await response.json()).toEqual({ ok: true });
+    expect(await response.json()).toEqual({ remote: true });
   });
 
   it('maps upstream 401/403 to a node auth failure without touching the local session', async () => {
@@ -136,6 +138,59 @@ describe('remote http proxy', () => {
     const response = await fetch(gatewayUrl('/api/config'));
     expect(response.status).toBe(502);
     expect(await response.json()).toMatchObject({ code: 'NODE_AUTH_FAILED' });
+  });
+
+  it('projects remote config responses without exposing agent credentials', async () => {
+    upstreamBody = {
+      appTheme: 'dark',
+      codexEnvironment: { ANTHROPIC_AUTH_TOKEN: 'remote-secret' },
+      notificationsEnabled: false,
+      updatedAt: '2099-01-01T00:00:00.000Z',
+    };
+    const response = await fetch(gatewayUrl('/api/config'));
+    expect(await response.json()).toEqual({ appTheme: 'dark', updatedAt: '2099-01-01T00:00:00.000Z', remote: true });
+  });
+
+  it('keeps the save envelope and projects the nested config', async () => {
+    upstreamBody = {
+      ok: true,
+      config: { appTheme: 'dark', codexEnvironment: { ANTHROPIC_AUTH_TOKEN: 'remote-secret' } },
+    };
+    const response = await fetch(gatewayUrl('/api/config'), {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ appTheme: 'dark' }),
+    });
+
+    expect(await response.json()).toEqual({
+      ok: true,
+      config: { appTheme: 'dark', remote: true },
+    });
+  });
+
+  it('drops proxy metadata headers', async () => {
+    await fetch(gatewayUrl('/api/workspace'), {
+      headers: { 'proxy-connection': 'keep-alive', 'proxy-authorization': 'Basic abc' },
+    });
+
+    const received = recorded[0];
+    expect(received.headers['proxy-connection']).toBeUndefined();
+    expect(received.headers['proxy-authorization']).toBeUndefined();
+  });
+
+  it('passes through a not-modified response', async () => {
+    upstreamStatus = 304;
+    const response = await fetch(gatewayUrl('/api/config'), { headers: { 'if-none-match': '"cached"' } });
+    expect(response.status).toBe(304);
+    expect(await response.text()).toBe('');
+  });
+
+  it('maps a plain-text access rejection separately from auth failure', async () => {
+    upstreamStatus = 403;
+    upstreamHeaders = { 'content-type': 'text/plain' };
+    const response = await fetch(gatewayUrl('/api/config'));
+    expect(response.status).toBe(502);
+    expect(await response.json()).toMatchObject({ code: 'NODE_ACCESS_DENIED' });
   });
 
   it('rejects paths outside the api namespace', async () => {

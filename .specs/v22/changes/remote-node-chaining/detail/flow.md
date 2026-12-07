@@ -35,7 +35,7 @@ A 汇总：ok / latency / version / apiVersion / hostname / error
   → 客户端把目标 workspaceId 写入 sessionStorage('active-ws')
   → POST /api/nodes/select { nodeId: 'node_b' }   （本机端点）
   → A 校验节点存在，并调用 B 的 peer-info 复查协议版本
-  → 版本不兼容：返回 NODE_INCOMPATIBLE，保持原选择
+  → 版本不兼容或 peer-info 响应畸形：返回 NODE_INCOMPATIBLE / NODE_BAD_RESPONSE，保持原选择
   → 版本兼容或暂时不可达：设置 HttpOnly Cookie pmux-node=node_b
   → BroadcastChannel 通知同源其他标签
   → window.location.reload()
@@ -44,7 +44,8 @@ A 汇总：ok / latency / version / apiVersion / hostname / error
   → A 以 token 请求 B 的 /api/workspace、/api/config、
      /api/quick-prompts、/api/sidebar-items
   → 用 A 的本机 locale 加载翻译目录（界面语言不跟随 B）
-  → 返回 initialWorkspace / initialConfig（locale 覆盖为 A 的本机值）/ activeNode
+  → initialConfig 以 A 的本机配置为底，只覆盖 B 的外观字段
+  → 返回 initialWorkspace / initialConfig / activeNode
   → 浏览器按 active-ws 选中目标工作区
 ```
 
@@ -109,8 +110,10 @@ A 的 `activeWorkspaceId` 未被远程操作改写，返回后恢复原有活动
 | --- | --- |
 | B 完全离线 | 切换/加载失败 → 显示节点离线页；提供“重试”和“返回本机”；A 其他页面仍可用 |
 | B 地址错误/端口不通 | `NODE_UNREACHABLE`；提示检查地址、端口与 B 的 `networkAccess` |
+| B 的来源地址不允许 | B 的访问过滤器返回 text/plain 403 → `NODE_ACCESS_DENIED`；提示检查 B 的 `networkAccess`，不误报 token |
 | token 错误/已轮换 | `NODE_AUTH_FAILED`；提示更新节点 token；不登出 A |
 | 版本不兼容 | `NODE_INCOMPATIBLE`；阻止切换并提示升级 B |
+| peer-info 响应畸形 | `NODE_INCOMPATIBLE` / `NODE_BAD_RESPONSE`；阻止切换，避免绕过版本门禁 |
 | HTTPS 证书无效 | 连接失败并提示使用有效证书或 Tailscale HTTPS；不提供跳过校验 |
 | B 在初始化中途宕机 | SSR 返回 `remoteError` 与空工作区；不展示 A 的工作区 |
 | 活动节点被删除 | 删除接口已清理 Cookie；删除活动节点的页面立即重载回到本机并提示，其他标签在下一次活动节点查询或重载时回到本机 |

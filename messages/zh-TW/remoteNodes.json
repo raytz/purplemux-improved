@@ -47,7 +47,8 @@
     "loadFailed": "載入遠端節點失敗",
     "saveFailed": "儲存遠端節點失敗",
     "deleteFailed": "刪除遠端節點失敗",
-    "httpStatus": "請求失敗（HTTP {status}）"
+    "httpStatus": "請求失敗（HTTP {status}）",
+    "accessDenied": "遠端節點不允許此來源位址"
   },
   "localOnlyNotice": "此設定僅作用於本機執行個體。"
 }

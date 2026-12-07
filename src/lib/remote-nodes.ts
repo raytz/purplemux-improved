@@ -58,14 +58,20 @@ const emptyData = (): IRemoteNodesData => ({
   updatedAt: new Date().toISOString(),
 });
 
+// A token that is invalid as an HTTP header value is kept as-is: dropping the node
+// at read time would silently fall back to the local instance. The proxy turns the
+// invalid header into NODE_BAD_RESPONSE / a node-* WebSocket close instead.
+const normalizeStoredToken = (value: unknown): string | null =>
+  typeof value === 'string' ? value.trim() : null;
+
 const normalizeStoredNode = (value: unknown): IRemoteNode | null => {
   if (!value || typeof value !== 'object') return null;
   const raw = value as Record<string, unknown>;
   const id = typeof raw.id === 'string' ? raw.id : '';
   const name = normalizeNodeName(raw.name);
   const baseUrl = normalizeNodeBaseUrl(raw.baseUrl);
-  const token = normalizeNodeToken(raw.token);
-  if (!isValidNodeId(id) || !name || !baseUrl || !token) return null;
+  const token = normalizeStoredToken(raw.token);
+  if (!isValidNodeId(id) || !name || !baseUrl || token === null) return null;
   return {
     id,
     name,
@@ -94,7 +100,12 @@ interface IReadResult {
 }
 
 const readData = async (): Promise<IReadResult> => {
-  if (g.__ptRemoteNodes) return { data: g.__ptRemoteNodes, readable: true };
+  const cached = g.__ptRemoteNodes;
+  if (cached) return { data: cached, readable: true };
+
+  const publish = (data: IRemoteNodesData) => {
+    if (g.__ptRemoteNodes === cached) g.__ptRemoteNodes = data;
+  };
 
   let raw: string;
   try {
@@ -102,7 +113,7 @@ const readData = async (): Promise<IReadResult> => {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       const empty = emptyData();
-      g.__ptRemoteNodes = empty;
+      publish(empty);
       return { data: empty, readable: true };
     }
     log.warn(`failed to read remote-nodes.json: ${(error as Error).message}`);
@@ -114,11 +125,11 @@ const readData = async (): Promise<IReadResult> => {
     log.warn('remote-nodes.json is invalid; preserving a backup and starting empty');
     await fs.copyFile(NODES_FILE, `${NODES_FILE}.bak`).catch(() => {});
     const empty = emptyData();
-    g.__ptRemoteNodes = empty;
+    publish(empty);
     return { data: empty, readable: true };
   }
 
-  g.__ptRemoteNodes = data;
+  publish(data);
   return { data, readable: true };
 };
 
@@ -159,6 +170,17 @@ const requireToken = (value: unknown): string => {
   const token = normalizeNodeToken(value);
   if (!token) throw new RemoteNodeValidationError(nodeError('NODE_INVALID_TOKEN', 'Invalid node token'));
   return token;
+};
+
+export interface IRemoteNodesSnapshot {
+  nodes: IRemoteNode[];
+  /** False when the registry could not be read; the node list is not authoritative. */
+  readable: boolean;
+}
+
+export const getRemoteNodesSnapshot = async (): Promise<IRemoteNodesSnapshot> => {
+  const { data, readable } = await readData();
+  return { nodes: data.nodes.slice(), readable };
 };
 
 export const listRemoteNodes = async (): Promise<IRemoteNode[]> => (await readData()).data.nodes.slice();

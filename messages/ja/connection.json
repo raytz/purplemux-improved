@@ -5,5 +5,12 @@
   "ptyError": "ターミナルの起動に失敗しました",
   "disconnected": "切断されました",
   "reconnect": "再接続",
-  "terminalDisconnected": "ターミナル接続が切断されました"
+  "terminalDisconnected": "ターミナル接続が切断されました",
+  "nodeUnreachable": "リモートノードに接続できません",
+  "nodeAuthFailed": "リモートノードがトークンを拒否しました",
+  "nodeAccessDenied": "リモートノードはこの送信元アドレスを許可していません",
+  "nodeTimeout": "リモートノードがタイムアウトしました",
+  "nodeBadResponse": "リモートノードから予期しない応答が返されました",
+  "nodeBackpressure": "リモートノードが遅く入力を受け付けられません",
+  "nodeError": "リモートノードへの接続に失敗しました"
 }

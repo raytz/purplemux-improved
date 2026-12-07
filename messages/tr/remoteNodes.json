@@ -47,7 +47,8 @@
     "loadFailed": "Uzak düğümler yüklenemedi",
     "saveFailed": "Uzak düğüm kaydedilemedi",
     "deleteFailed": "Uzak düğüm silinemedi",
-    "httpStatus": "İstek başarısız (HTTP {status})"
+    "httpStatus": "İstek başarısız (HTTP {status})",
+    "accessDenied": "Uzak düğüm bu kaynak adresine izin vermiyor"
   },
   "localOnlyNotice": "Bu bölüm yalnızca yerel örneğe uygulanır."
 }

@@ -119,6 +119,15 @@ describe('remote node registry', () => {
     expect(nodes[0].id).toBe('node_valid12345');
   });
 
+  it('retains historical invalid tokens so requests cannot silently fall back locally', async () => {
+    mocks.readFile.mockResolvedValue(JSON.stringify({
+      version: 1,
+      nodes: [{ id: 'node_invalid1234', name: 'legacy', baseUrl: 'https://legacy.test', token: 'bad\nvalue' }],
+    }));
+
+    const node = await getRemoteNode('node_invalid1234');
+    expect(node?.token).toBe('bad\nvalue');
+  });
   it('surfaces validation errors as RemoteNodeValidationError', async () => {
     const error = await createRemoteNode({ name: '', baseUrl: 'https://a.test', token: 'x' }).catch((e) => e);
     expect(error).toBeInstanceOf(RemoteNodeValidationError);
@@ -140,6 +149,23 @@ describe('remote node registry', () => {
     mocks.readFile.mockRejectedValue(Object.assign(new Error('permission denied'), { code: 'EACCES' }));
 
     expect(await lookupRemoteNode('node_valid12345')).toEqual({ node: null, readable: false });
+  });
+
+  it('does not let a stale read overwrite a newer write cache', async () => {
+    const stored = JSON.stringify({
+      version: 1,
+      nodes: [{ id: 'node_valid12345', name: 'keep', baseUrl: 'https://keep.test', token: 'tok' }],
+    });
+    let releaseRead!: (value: string) => void;
+    const staleRead = new Promise<string>((resolve) => { releaseRead = resolve; });
+    mocks.readFile.mockImplementationOnce(() => staleRead).mockResolvedValue(stored);
+
+    const pendingRead = listRemoteNodes();
+    const created = await createRemoteNode({ name: 'new', baseUrl: 'https://new.test', token: 'new-token' });
+    releaseRead(stored);
+    await pendingRead;
+
+    expect(await getRemoteNode(created.id)).toMatchObject({ name: 'new', token: 'new-token' });
   });
 
   it('recovers when a transient read failure clears', async () => {

@@ -46,7 +46,7 @@ describe('remote page data', () => {
 
     expect(mocks.loadMessagesServer).toHaveBeenCalledWith('en');
     expect(result.initialWorkspace).toEqual(peer.workspace);
-    expect(result.initialConfig).toMatchObject({ appTheme: 'dark', hasAuthPassword: true, locale: 'en' });
+    expect(result.initialConfig).toMatchObject({ appTheme: 'dark', hasAuthPassword: false, locale: 'en' });
     expect(result.remoteError).toBeNull();
   });
 
@@ -58,7 +58,7 @@ describe('remote page data', () => {
     const result = await buildRemotePageData(node);
 
     expect(result.remoteError).toMatchObject({ code: 'NODE_UNREACHABLE' });
-    expect(result.initialConfig).toEqual({ locale: 'en', hasAuthPassword: true });
+    expect(result.initialConfig).toMatchObject({ locale: 'en', hasAuthPassword: false });
     expect(result.initialWorkspace.workspaces).toEqual([]);
   });
 });

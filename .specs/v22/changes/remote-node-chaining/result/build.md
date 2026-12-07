@@ -83,6 +83,7 @@
 | RN-10 | `BroadcastChannel` 同步 | 未覆盖（需浏览器多标签） |
 | RN-11 | 设置页分区隐藏 + 顶栏/侧边栏 | 未覆盖（需浏览器） |
 | RN-12 | 见 [verify.md](./verify.md) | 部分覆盖 |
+| RN-13 | `src/lib/cli-token.ts`、`remote-node-protocol.ts`、`remote-nodes.ts`、`remote-node-proxy.ts` | `tests/unit/lib/cli-token.test.ts`、`remote-node-protocol.test.ts`、`remote-nodes.test.ts`、`remote-node-proxy.test.ts`；IPv6/子路径未做双实例复验 |
 
 ## 审查修复（2026-12-06）
 
@@ -114,6 +115,74 @@
 | 节点表单用多个 `useState` 管理字段，违反项目表单约定 | 改为 `react-hook-form` + `zod`，本地校验名称、Base URL 与 token |
 
 新增测试：`remote-node-locale`（远程模式不覆盖 locale、本机端点持久化）、`remote-node-selection`（失败清理 pending）、`api/config-locale`；代理、客户端、注册表与协议测试补充对应断言。
+
+## 审查修复（第三轮，2026-12-07）
+
+对照 PR #109 的 14 项 Important 反馈修复：
+
+| 问题 | 修复 |
+| --- | --- |
+| 畸形 `x-pmux-token`（长度与期望值不同字节）使 `timingSafeEqual` 抛异常，整个服务器进程退出 | `verifyTokenValue` 先比较字节长度再做常量时间比较；新增 `tests/unit/lib/cli-token.test.ts` |
+| `304 Not Modified` 被当作重定向映射为 `502` | 重定向判定排除 `304`，原样透传状态与空响应体 |
+| A 部署在子路径（`basePath`）时 HTTP/WS 路径判定不剥离前缀，代理完全失效 | 复用 `stripBase` / `stripDeploymentBasePath`；代理目标仍拼到节点 `baseUrl` 根 |
+| B 的来源地址访问过滤器也返回 `403`，被统一误报为 token 失效 | `text/plain 403` 映射为 `NODE_ACCESS_DENIED`，认证类 `403` 仍为 `NODE_AUTH_FAILED` |
+| 并发读取注册表时旧快照覆盖新缓存，可能丢掉刚写入的节点 | 读取只在缓存仍是其起始快照时才发布（compare-and-set） |
+| 远程首页仍执行本机 tmux/git preflight，阻塞远程页面 | `requireAuth({ skipPreflight })`，活动节点为远程时跳过本机 preflight |
+| 远程模式下仍可打开认证页并轮换 B 的密码 | 设置页在远程模式隐藏 `auth` 与 `notification` 分区（本机专属） |
+| IPv6 节点地址因 `URL.hostname` 保留方括号导致 `http.request` 失败 | `requestHostname` 去掉方括号再传给 `http.request` |
+| 非 Latin-1 token 在构造 WS 握手头时同步抛错并可能退出进程 | token 校验限制为合法 header 字节；构造 `http.request` / `WebSocket` 时捕获异常并映射 `NODE_BAD_RESPONSE` |
+| 所有节点级 WS 失败都以 `1011` 关闭，终端误判为 `session-not-found` 并自动重启会话 | A 侧节点失败统一用应用关闭码 `4001` 与 `node-*` 原因；B 自己的 `1011` 原样转发 |
+| 握手期间待发缓冲超过 64 条时静默丢帧 | 超限时以 `4001 node-backpressure` 关闭并记录告警 |
+| B 的 `claudeEnvironment` / `codexEnvironment` 随公开配置进入 A 的浏览器 | 首屏投影 + `/api/config` 响应投影 + `/api/sync` config 消息投影 + 客户端远程模式 hydrate 只应用外观字段 |
+| `peer-info` 返回 200 但缺少或包含非法 `apiVersion` 时不兼容节点绕过版本门禁 | 映射为 `NODE_INCOMPATIBLE`；`select` 拒绝切换 |
+| 通知开关在远程模式被代理到 B，但界面文案称仅本机 | 通知设置归入本机专属分区，远程模式隐藏 |
+
+| `/api/codex/launch-args` 未列为本机专属，可能将 B 的 Codex 环境变量返回浏览器 | 加入精确本机路径；Codex 启动器仍在运行 B 的服务端读取该接口 |
+| 远程 Agent/System 设置仍可读 A、写入 B，或改变 B 的本机配置 | 远程模式隐藏 Agent 分区，并隐藏 System 中会写入本机配置的资源开关与 tmux reset |
+| 历史非法 token 被注册表读取时过滤并静默回退本机 | 保留节点及原始 token，出站 HTTP/WS 将其转换为 `NODE_BAD_RESPONSE` / `node-bad-response` |
+| WS close reason 按字符而非字节截断，畸形 UTF-8 可能使 `close()` 抛异常 | 按 UTF-8 字节上限截断 |
+| 运行期同步早于活动节点查询时可能覆盖 A 的 locale 与本机配置 | 对仅含远程投影字段的配置 payload 也识别为远程模式 |
+| 注册表暂时不可读时节点列表显示为空 | `/api/nodes` 返回 `503`，设置页显示加载失败，不伪装为空列表 |
+| 合法 HTTP token 的 TAB 字符被拒绝 | token 校验允许 TAB |
+
+新增/更新测试：`cli-token`（畸形 token 不抛错）、`remote-node-protocol`（token 字符集）、`remote-node-client`（来源过滤与畸形 peer 信息）、`remote-node-proxy`（304、来源过滤、配置投影）、`remote-node-proxy-ws`（4001、sync 配置投影）、`remote-nodes`（并发读旧快照）、`remote-node-page`（不暴露 B 的认证状态）、`remote-node-locale`（远程 hydrate 保留本机 env/通知/编辑器/locale）。
+
+顺带整理：代理复用 `base-path.ts` 的 `withoutBase`（并让它兼容 percent-encoded 前缀），删除协议模块里重复的 basePath 实现；代理请求结束移除 socket timeout 监听，避免 keep-alive 复用连接时监听器累积。
+
+## 整体复审修复（2026-12-07）
+
+独立整体审查又发现并修复 7 项边界问题：
+
+- `/api/codex/launch-args` 加入本机专属路径，防止 B 的 `codexEnvironment` 返回浏览器。
+- 远程模式隐藏 Agent 设置，以及 System 中会写配置的资源开关和 tmux reset，避免 A/B 配置互相覆盖。
+- 历史非法 token 保留在注册表中，出站失败时报告节点错误，避免静默回退本机或删除节点。
+- WS close reason 按 UTF-8 字节上限截断；合法 token 字符集补充 TAB。
+- 配置同步在活动节点查询完成前，通过显式 `remote: true` 标记识别远程 payload，保护 A 的 locale 与本机设置。
+- 注册表不可读时 `/api/nodes` 返回 503，而不是返回看似空列表。
+
+重点测试覆盖：远程节点相关 10 个测试文件 63/63 用例通过；TypeScript、lint、build 均通过。
+
+## 深度审查修复（2026-12-07）
+
+`/code-review max` 提出的 13 项全部核对并处理：
+
+| 问题 | 修复 |
+| --- | --- |
+| `/reset` 页把 tmux 重置代理到 B，销毁 B 上全部会话 | `/api/tmux/reset` 归为本机专属路径，只重置 A |
+| 远程模式下安装提示会在 A 上安装 Agent | 远程模式不再提供本机安装，改为提示到远程节点安装（新增 11 个语言文案） |
+| 元数据地址黑名单只比对字面量，IPv4 映射写法可绕过 | 解析 IPv6 字面量，拒绝映射写法与 AWS IPv6 元数据地址 |
+| 所有 `4001` 关闭都不重连，瞬时故障无法恢复 | 区分传输故障与明确拒绝：前者走重连阶梯，后者停止重试 |
+| 握手期缓冲只记条数不记字节 | 增加 8 MiB 字节预算，超限同样以 `node-backpressure` 关闭 |
+| `saveConfig` 不检查响应状态，失败的远程写入被当作已保存 | 检查 `response.ok`，失败时提示并重新拉取权威配置 |
+| `/api/config` 投影无大小上限，慢速大响应会耗尽内存 | 投影响应体上限 1 MiB，超限中止上游并返回 `NODE_BAD_RESPONSE` |
+| `/api/config` 投影破坏了写操作的 `{ ok, config }` 信封 | 写操作保留信封，只投影嵌套的 `config` |
+| 只有首页跳过 A 的 preflight，`/stats`、`/reports` 仍跳转工具检查页 | `requireAuth` 统一判断活动节点，所有页面跳过本机 preflight |
+| 工具检查页读取被代理的 preflight，可能与页面互相重定向 | 新增本机专属 `/api/preflight/local-runtime`，工具检查页改用它 |
+| 远程模式下外部网页侧边栏项仍可点击，内容区变空白 | 远程模式过滤外部侧边栏项 |
+| 概览固定 15 秒刷新 | 按可见性刷新：可见 5 秒、隐藏 15 秒 |
+| 只丢弃固定 hop-by-hop 列表，`proxy-*` 未全部移除 | 丢弃所有 `proxy-` 前缀头 |
+
+新增测试：`terminal-node-close`（瞬时故障重连、token 被拒不重连）、`remote-node-protocol`（元数据 IPv6 写法、新增本机专属路径）、`remote-node-proxy`（写操作信封、proxy 头丢弃）。
 
 ## 未完成项
 

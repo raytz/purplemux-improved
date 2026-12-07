@@ -5,5 +5,12 @@
   "ptyError": "Échec du démarrage du terminal",
   "disconnected": "Déconnecté",
   "reconnect": "Reconnecter",
-  "terminalDisconnected": "Terminal déconnecté"
+  "terminalDisconnected": "Terminal déconnecté",
+  "nodeUnreachable": "Le nœud distant est injoignable",
+  "nodeAuthFailed": "Le nœud distant a refusé le jeton",
+  "nodeAccessDenied": "Le nœud distant n'autorise pas cette adresse source",
+  "nodeTimeout": "Délai d'attente du nœud distant dépassé",
+  "nodeBadResponse": "Le nœud distant a renvoyé une réponse inattendue",
+  "nodeBackpressure": "Le nœud distant est trop lent pour accepter les entrées",
+  "nodeError": "Échec de la connexion au nœud distant"
 }

@@ -47,7 +47,8 @@
     "loadFailed": "원격 노드를 불러오지 못했습니다",
     "saveFailed": "원격 노드를 저장하지 못했습니다",
     "deleteFailed": "원격 노드를 삭제하지 못했습니다",
-    "httpStatus": "요청 실패 (HTTP {status})"
+    "httpStatus": "요청 실패 (HTTP {status})",
+    "accessDenied": "원격 노드가 이 원본 주소를 허용하지 않습니다"
   },
   "localOnlyNotice": "이 항목은 로컬 인스턴스에만 적용됩니다."
 }

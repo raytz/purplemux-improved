@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 const mocks = vi.hoisted(() => ({
   listRemoteNodes: vi.fn(),
+  getRemoteNodesSnapshot: vi.fn(),
   createRemoteNode: vi.fn(),
   updateRemoteNode: vi.fn(),
   deleteRemoteNode: vi.fn(),
@@ -17,6 +18,7 @@ vi.mock('@/lib/remote-nodes', async () => {
   return {
     ...actual,
     listRemoteNodes: mocks.listRemoteNodes,
+    getRemoteNodesSnapshot: mocks.getRemoteNodesSnapshot,
     createRemoteNode: mocks.createRemoteNode,
     updateRemoteNode: mocks.updateRemoteNode,
     deleteRemoteNode: mocks.deleteRemoteNode,
@@ -96,6 +98,7 @@ beforeAll(async () => {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.listRemoteNodes.mockResolvedValue([storedNode]);
+  mocks.getRemoteNodesSnapshot.mockResolvedValue({ nodes: [storedNode], readable: true });
   mocks.getRemoteNode.mockResolvedValue(storedNode);
   mocks.createRemoteNode.mockResolvedValue(storedNode);
   mocks.updateRemoteNode.mockResolvedValue(storedNode);

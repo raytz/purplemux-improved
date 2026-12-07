@@ -1,12 +1,15 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { NODE_ERROR_STATUS, toPublicNode } from '@/lib/remote-node-protocol';
-import { createRemoteNode, listRemoteNodes, RemoteNodeValidationError } from '@/lib/remote-nodes';
+import { createRemoteNode, getRemoteNodesSnapshot, RemoteNodeValidationError } from '@/lib/remote-nodes';
 
 const handler = async (req: NextApiRequest, res: NextApiResponse) => {
   res.setHeader('Cache-Control', 'no-store');
 
   if (req.method === 'GET') {
-    const nodes = await listRemoteNodes();
+    const { nodes, readable } = await getRemoteNodesSnapshot();
+    if (!readable) {
+      return res.status(503).json({ nodes: [], error: 'Remote node registry is unreadable' });
+    }
     return res.status(200).json({ nodes: nodes.map(toPublicNode) });
   }
 

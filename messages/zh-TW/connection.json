@@ -5,5 +5,12 @@
   "ptyError": "終端機啟動失敗",
   "disconnected": "已斷線",
   "reconnect": "重新連線",
-  "terminalDisconnected": "終端機連線已中斷"
+  "terminalDisconnected": "終端機連線已中斷",
+  "nodeUnreachable": "無法連線遠端節點",
+  "nodeAuthFailed": "遠端節點拒絕了 token",
+  "nodeAccessDenied": "遠端節點不允許此來源位址",
+  "nodeTimeout": "遠端節點回應逾時",
+  "nodeBadResponse": "遠端節點傳回未預期的回應",
+  "nodeBackpressure": "遠端節點回應過慢，無法接收輸入",
+  "nodeError": "遠端節點連線失敗"
 }

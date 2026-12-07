@@ -63,7 +63,8 @@ export const getRemoteNodeSummary = async (node: IRemoteNode): Promise<INodeSumm
       ? error.code
       : 'NODE_UNREACHABLE';
     const normalized = nodeError(
-      code === 'NODE_TIMEOUT' || code === 'NODE_AUTH_FAILED' || code === 'NODE_INCOMPATIBLE' || code === 'NODE_BAD_RESPONSE'
+      code === 'NODE_TIMEOUT' || code === 'NODE_AUTH_FAILED' || code === 'NODE_ACCESS_DENIED'
+        || code === 'NODE_INCOMPATIBLE' || code === 'NODE_BAD_RESPONSE'
         ? code
         : 'NODE_UNREACHABLE',
       error instanceof Error ? error.message : 'Remote node is unreachable',

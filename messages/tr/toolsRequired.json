@@ -27,5 +27,7 @@
   "codexMissingTitle": "Codex CLI is not installed",
   "codexMissingDescription": "Open the Codex CLI install guide, or cancel and install it manually before starting a Codex tab.",
   "preflightFailedTitle": "Could not check agent tools",
-  "preflightFailedDescription": "purplemux-improved could not verify the agent CLI installation. The current action was canceled."
+  "preflightFailedDescription": "purplemux-improved could not verify the agent CLI installation. The current action was canceled.",
+  "remoteAgentMissingTitle": "Uzak düğümde Claude CLI kurulu değil",
+  "remoteAgentMissingDescription": "Uzak düğüme Claude CLI’yi kurup yeniden deneyin. Bu örnek uzak makineye kurulum yapamaz."
 }

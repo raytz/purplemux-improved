@@ -68,7 +68,7 @@ import { useIsRemoteMode } from '@/hooks/use-remote-node-store';
 
 type TSettingsTab = 'general' | 'appearance' | 'terminal' | 'notification' | 'editor' | 'claude' | 'processes' | 'auth' | 'tailscale' | 'quick-prompts' | 'sidebar-items' | 'system' | 'remote-nodes';
 
-const LOCAL_ONLY_TABS: TSettingsTab[] = ['editor', 'tailscale'];
+const LOCAL_ONLY_TABS: TSettingsTab[] = ['claude', 'editor', 'tailscale', 'auth', 'notification'];
 
 interface ISettingsItem {
   id: TSettingsTab;
@@ -1281,6 +1281,7 @@ const SystemTab = () => {
         </div>
       )}
 
+      {!isRemote && (
       <div className="flex items-center justify-between gap-4">
         <div className="space-y-0.5">
           <Label htmlFor="system-resources" className="text-sm font-medium">
@@ -1296,6 +1297,7 @@ const SystemTab = () => {
           onCheckedChange={setSystemResourcesEnabled}
         />
       </div>
+      )}
 
       <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div className="flex items-start gap-2">
@@ -1317,6 +1319,7 @@ const SystemTab = () => {
         </Button>
       </div>
 
+      {!isRemote && (
       <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div>
           <p className="text-sm font-medium">{t('tmuxReset')}</p>
@@ -1352,6 +1355,7 @@ const SystemTab = () => {
           </AlertDialogContent>
         </AlertDialog>
       </div>
+      )}
     </div>
   );
 };

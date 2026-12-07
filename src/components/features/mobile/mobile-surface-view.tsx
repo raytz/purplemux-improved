@@ -116,6 +116,7 @@ const MobileSurfaceView = ({
 }: IMobileSurfaceViewProps) => {
   const t = useTranslations('mobile');
   const tt = useTranslations('terminal');
+  const tc = useTranslations('connection');
   const activeTab = tabs.find((tab) => tab.id === activeTabId);
   const isClaudeCode = panelType === 'claude-code';
   const isCodex = panelType === 'codex-cli';
@@ -924,7 +925,21 @@ const MobileSurfaceView = ({
                 ? t('disconnectedPtyError')
                 : disconnectReason === 'session-not-found'
                   ? tt('disconnectedSessionNotFound')
-                  : t('cannotConnectServer')}
+                  : disconnectReason?.startsWith('node-')
+                    ? tc(disconnectReason === 'node-unreachable'
+                      ? 'nodeUnreachable'
+                      : disconnectReason === 'node-auth-failed'
+                        ? 'nodeAuthFailed'
+                        : disconnectReason === 'node-access-denied'
+                          ? 'nodeAccessDenied'
+                          : disconnectReason === 'node-timeout'
+                            ? 'nodeTimeout'
+                            : disconnectReason === 'node-bad-response'
+                              ? 'nodeBadResponse'
+                              : disconnectReason === 'node-backpressure'
+                                ? 'nodeBackpressure'
+                                : 'nodeError')
+                    : t('cannotConnectServer')}
           </span>
           {disconnectReason === 'session-not-found' && activeTabId ? (
             <div className="flex gap-2">

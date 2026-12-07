@@ -94,10 +94,23 @@ describe('remote node client', () => {
     await expect(fetchPeerInfo(node)).rejects.toMatchObject({ code: 'NODE_TIMEOUT' });
   });
 
+  it('maps source-address rejection separately from token rejection', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('Forbidden', {
+      status: 403,
+      headers: { 'content-type': 'text/plain' },
+    })));
+    await expect(fetchPeerInfo(node)).rejects.toMatchObject({ code: 'NODE_ACCESS_DENIED' });
+  });
+
   it('rejects a peer with an incompatible protocol version', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
       jsonResponse(200, { app: 'purplemux', version: '1.0.0', apiVersion: 99, hostname: 'home' }),
     ));
+    await expect(fetchPeerInfo(node)).rejects.toMatchObject({ code: 'NODE_INCOMPATIBLE' });
+  });
+
+  it('treats malformed peer info as incompatible', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(200, { version: '1.0.0' })));
     await expect(fetchPeerInfo(node)).rejects.toMatchObject({ code: 'NODE_INCOMPATIBLE' });
   });
 
