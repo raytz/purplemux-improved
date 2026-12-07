@@ -1,11 +1,11 @@
 import { useState, memo } from 'react';
 import { useTranslations } from 'next-intl';
-import { CheckCircle2, XCircle, ChevronRight, Clock, Zap } from 'lucide-react';
+import { CheckCircle2, XCircle, ChevronRight, Clock, Info, Zap } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import type { ITimelineTaskNotification } from '@/types/timeline';
+import type { TTimelineTaskNotification } from '@/types/timeline';
 
 interface ITaskNotificationItemProps {
-  entry: ITimelineTaskNotification;
+  entry: TTimelineTaskNotification;
 }
 
 const formatDuration = (ms: number): string => {
@@ -16,6 +16,17 @@ const formatDuration = (ms: number): string => {
 const TaskNotificationItem = ({ entry }: ITaskNotificationItemProps) => {
   const t = useTranslations('timeline');
   const [isExpanded, setIsExpanded] = useState(false);
+  if ('event' in entry) {
+    return (
+      <div className="flex items-start gap-1.5 py-1 text-xs text-muted-foreground">
+        <Info size={14} className="mt-0.5 shrink-0" />
+        <div className="min-w-0 whitespace-pre-wrap break-words">
+          <div>{entry.summary}</div>
+          <div>{entry.event}</div>
+        </div>
+      </div>
+    );
+  }
   const isSuccess = entry.status === 'completed';
   const hasDetail = !!entry.result;
 
@@ -28,6 +39,7 @@ const TaskNotificationItem = ({ entry }: ITaskNotificationItemProps) => {
         )}
         onClick={() => hasDetail && setIsExpanded((prev) => !prev)}
         disabled={!hasDetail}
+        aria-expanded={hasDetail ? isExpanded : undefined}
       >
         {hasDetail ? (
           <ChevronRight

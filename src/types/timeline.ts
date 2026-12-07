@@ -146,13 +146,16 @@ export interface ITimelineAgentGroup {
   entries: ITimelineEntry[];
 }
 
-export interface ITimelineTaskNotification {
+interface ITimelineTaskNotificationBase {
   id: string;
   type: 'task-notification';
   timestamp: number;
   taskId: string;
-  status: 'completed' | 'failed' | string;
   summary: string;
+}
+
+export interface ITimelineTaskNotification extends ITimelineTaskNotificationBase {
+  status: string;
   result?: string;
   usage?: {
     totalTokens?: number;
@@ -160,6 +163,8 @@ export interface ITimelineTaskNotification {
     durationMs?: number;
   };
 }
+
+export type TTimelineTaskNotification = ITimelineTaskNotification | (ITimelineTaskNotificationBase & { event: string });
 
 export interface ITimelineTaskProgress {
   id: string;
@@ -357,7 +362,7 @@ export type ITimelineEntry =
   | ITimelineToolCall
   | ITimelineToolResult
   | ITimelineAgentGroup
-  | ITimelineTaskNotification
+  | TTimelineTaskNotification
   | ITimelineTaskProgress
   | ITimelinePlan
   | ITimelineAskUserQuestion

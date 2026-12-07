@@ -1,12 +1,243 @@
 import fs from 'node:fs/promises';
 import { describe, expect, it, vi } from 'vitest';
-import { parseJsonlContent, parseSessionFile, parseIncremental, readClaudeTurn } from '@/lib/session-parser';
+import { parseJsonlContent, parseSessionFile, parseIncremental, readClaudeTurn, readEntriesBefore, readTailEntries, readClaudeUserText } from '@/lib/session-parser';
 
-import { claudeToolCall as toolCall, claudeToolResult as toolResult, jsonl, createJsonlFixture } from '../../helpers/timeline-fixtures';
+import { claudeUser, claudeToolCall as toolCall, claudeToolResult as toolResult, jsonl, createJsonlFixture } from '../../helpers/timeline-fixtures';
 import { MAX_CLAUDE_OUTPUT_LENGTH } from '@/lib/claude-tool-output';
 import * as toolOutput from '@/lib/claude-tool-output';
 const fixture = createJsonlFixture();
 const parse = (content?: unknown, isError = false) => parseJsonlContent(jsonl([toolCall(), toolResult(content, isError)]));
+
+describe('Claude transcript task notifications', () => {
+  const wrap = (fields: string) => `<task-notification>\n<task-id>worker</task-id>\n${fields}\n</task-notification>`;
+  const monitor = wrap('<summary>Monitor event</summary>\n<event>codex cliState: idle</event>');
+  const completion = wrap('<output-file>log</output-file><status>completed</status><summary>Finished</summary><result>Details</result><usage><tool_uses>3</tool_uses><duration_ms>1200</duration_ms></usage>');
+  const unknown = wrap('<summary>Future delivery</summary><extra><command-name>/exit</command-name></extra>');
+
+  it.each([['继续', { type: 'user-message', text: '继续' }], [monitor, { type: 'task-notification' }]] as const)(
+    'preserves the record after an array command (%#)', async (next, expected) => {
+      const command = claudeUser([{ type: 'text', text: '<command-name>/model</command-name>' }]);
+      const file = await fixture([command, claudeUser(next), claudeUser('<local-command-stdout>echo</local-command-stdout>')]);
+      const entries = [{ type: 'user-message', text: '/model' }, expected];
+      expect((await parseSessionFile(file)).entries).toMatchObject(entries);
+      expect((await parseIncremental(file, 0)).newEntries).toMatchObject(entries);
+      expect((await readClaudeTurn(file)).entries).toMatchObject(next === monitor ? entries : [expected]);
+    },
+  );
+
+  it('combines command fields across text blocks and keeps a split exit out of turn boundaries', async () => {
+    const blocks = (...parts: string[]) => claudeUser(parts.map(text => ({ type: 'text', text })));
+    const skill = '<skill-format>true</skill-format>';
+    const file = await fixture([
+      blocks('<command-name>/model</command-name>', '<command-args>opus</command-args>', skill, 'request'),
+      blocks(skill, '<command-name>/exit</command-name>'),
+    ]);
+    const entries = [{ type: 'user-message', text: '/model opus\nrequest' }, { type: 'session-exit' }];
+    expect(await parseSessionFile(file)).toMatchObject({ summary: 'request', entries });
+    expect(await readClaudeTurn(file)).toMatchObject({ startByteOffset: 0, entries });
+  });
+
+  it('keeps the command of each block when a record carries several command names', () => {
+    const combined = readClaudeUserText(['<command-name>/model</command-name>', '<command-args>opus</command-args>'], { preserveCommand: true });
+    expect(combined.textParts).toEqual(['/model opus']);
+    expect(combined.command).toBe('/model opus');
+
+    const several = readClaudeUserText([
+      '<command-name>/model</command-name>',
+      '<command-name>/compact</command-name><command-args>auto</command-args>',
+    ], { preserveCommand: true });
+    expect(several.textParts).toEqual(['/model', '/compact auto']);
+  });
+
+  it('preserves same-name XML inside event and result bodies', () => {
+    const event = 'log <event>sub</event><status>failed</status> tail';
+    const result = 'log <result>sub</result><status>failed</status> tail';
+    const entries = parseJsonlContent(jsonl([
+      claudeUser(wrap(`<event>${event}</event><summary>Monitor</summary>`)),
+      claudeUser(wrap(`<result>${result}</result><summary>Done</summary><status>completed</status>`)),
+    ]));
+    expect(entries).toMatchObject([{ type: 'task-notification', event }, { type: 'task-notification', status: 'completed', result }]);
+    expect(entries[0]).not.toHaveProperty('status');
+  });
+
+  it.each(['result', 'usage', 'total_tokens', 'tool_uses', 'duration_ms', 'output-file', 'tool-use-id', 'note'])(
+    'drops a truncated notification starting with %s after user text', async (field) => {
+      const file = await fixture([claudeUser(`请检查 <task-notification><${field}>partial${monitor}`)]);
+      expect(await parseSessionFile(file)).toMatchObject({
+        summary: '请检查', entries: [{ type: 'task-notification', event: 'codex cliState: idle' }, { type: 'user-message', text: '请检查' }],
+      });
+    },
+  );
+
+  it.each(['teammate-message', 'agent-message', 'cross-session-message', 'local-command-stderr', 'bash-input'])(
+    'filters paired %s envelopes while preserving literal mentions and user text', async (tag) => {
+      const envelope = `<${tag} source="worker">\n<body>hidden</body>\n</${tag}>`;
+      const question = `What does <${tag}> mean?`;
+      const file = await fixture([
+        claudeUser(envelope), claudeUser(question), claudeUser([{ type: 'text', text: envelope }]),
+      ]);
+      const initial = await parseSessionFile(file);
+      expect(initial.summary).toBe(question);
+      expect(initial.entries).toMatchObject([{ type: 'user-message', text: question }]);
+      expect((await readClaudeTurn(file)).entries).toMatchObject([{ type: 'user-message', text: question }]);
+      const mixed = parseJsonlContent(jsonl([claudeUser(`before${envelope}after`)]));
+      expect(mixed).toMatchObject([{ type: 'user-message', text: 'beforeafter' }]);
+    },
+  );
+
+  it('keeps unrelated XML and unpaired fallback tags beside recognized notifications', () => {
+    const text = '<custom>own XML</custom> <agent-message/> <channel> incomplete';
+    const entries = parseJsonlContent(jsonl([claudeUser(
+      `${text}<agent-message>hidden</agent-message>${monitor}<bash-stderr>hidden</bash-stderr>${completion}`,
+    )]));
+    expect(entries).toMatchObject([
+      { type: 'task-notification', event: 'codex cliState: idle' },
+      { type: 'task-notification', status: 'completed', result: 'Details' },
+      { type: 'user-message', text },
+    ]);
+  });
+
+  it('uses visible user text for sidechain group descriptions', () => {
+    const team = { ...claudeUser('<teammate-message sender="a">hidden</teammate-message>'), isSidechain: true };
+    expect(parseJsonlContent(jsonl([team]))).toMatchObject([{ type: 'agent-group', description: 'Sub-agent', entries: [] }]);
+    expect(parseJsonlContent(jsonl([team, { ...claudeUser('Continue'), isSidechain: true }]))).toMatchObject([
+      { type: 'agent-group', description: 'Continue', entries: [{ type: 'user-message', text: 'Continue' }] },
+    ]);
+  });
+
+  it('keeps a literal tag before a nested same-name envelope', () => {
+    const question = 'Translate <agent-message> for me. ';
+    const block = '<agent-message source="a/>b">outer<agent-message>inner</agent-message>end</agent-message>';
+    expect(parseJsonlContent(jsonl([claudeUser(`${question}${block}Thanks.`)]))).toMatchObject([
+      { type: 'user-message', text: `${question}Thanks.` },
+    ]);
+  });
+
+  it('renders each recognized block in order and skips unknown blocks on initial and incremental reads', async () => {
+    const file = await fixture([claudeUser([monitor, unknown, completion, monitor].join('\n'))]);
+    const initial = await parseSessionFile(file);
+    expect(initial.summary).toBeUndefined();
+    const update = await parseIncremental(file, 0);
+    for (const entries of [initial.entries, update.newEntries]) {
+      const event = { type: 'task-notification', taskId: 'worker', summary: 'Monitor event', event: 'codex cliState: idle' };
+      expect(entries).toMatchObject([event, {
+        type: 'task-notification', taskId: 'worker', status: 'completed', summary: 'Finished',
+        result: 'Details', usage: { toolUses: 3, durationMs: 1200 },
+      }, event]);
+      expect(entries[0]).not.toHaveProperty('status');
+      expect(new Set(entries.map((entry) => entry.id)).size).toBe(3);
+    }
+  });
+
+  it('pages back to the real user input across known and unknown deliveries', async () => {
+    const file = await fixture([claudeUser('previous'), claudeUser('current'), claudeUser(monitor), claudeUser(completion), claudeUser(unknown)]);
+    const current = await readClaudeTurn(file);
+    expect(current.entries).toMatchObject([
+      { type: 'user-message', text: 'current' }, { type: 'task-notification' }, { type: 'task-notification' },
+    ]);
+    expect(current.summary).toBe('current');
+    expect((await readClaudeTurn(file, current.startByteOffset)).entries).toMatchObject([{ text: 'previous' }]);
+  });
+
+  it.each([
+    `before${unknown}${monitor}after`,
+    [{ type: 'text', text: `before${unknown}${monitor}after` }],
+  ])('keeps real text beside protocol blocks as a turn boundary %#', async (content) => {
+    const file = await fixture([claudeUser('previous'), claudeUser(content)]);
+    const current = await readClaudeTurn(file);
+    expect(current.summary).toBe('beforeafter');
+    expect(current.entries).toMatchObject([{ type: 'task-notification' }, { type: 'user-message', text: 'beforeafter' }]);
+  });
+
+  it('skips standalone incomplete and self-closing envelopes but keeps a tag mentioned in prose', async () => {
+    const question = 'What does <task-notification> mean?';
+    const file = await fixture([claudeUser('previous'), claudeUser(question),
+      claudeUser(' <task-notification version="2"><field>private</field>'), claudeUser('<task-notification version="3"/>')]);
+    const current = await readClaudeTurn(file);
+    expect(current.summary).toBe(question);
+    expect(current.entries).toMatchObject([{ type: 'user-message', text: question }]);
+  });
+
+  it('consumes the compaction directive marker but keeps other self-closing literals', async () => {
+    const summary = 'Summary of the earlier conversation.';
+    const compaction = `<artifact-content-authored-by-others/>\n${summary}`;
+    const mentioned = 'Compare <agent-message/> with <artifact-content-authored-by-others/>.';
+    const file = await fixture([claudeUser(compaction), claudeUser(mentioned)]);
+
+    const entries = parseJsonlContent(jsonl([claudeUser(compaction), claudeUser(mentioned)]));
+    expect(entries).toMatchObject([
+      { type: 'user-message', text: summary },
+      { type: 'user-message', text: 'Compare <agent-message/> with .' },
+    ]);
+
+    const turn = await readClaudeTurn(file);
+    expect(turn.entries).toMatchObject([{ type: 'user-message', text: 'Compare <agent-message/> with .' }]);
+    expect(turn.summary).toBe('Compare <agent-message/> with .');
+  });
+
+  it('treats a turn holding only the compaction marker as a protocol-only record', () => {
+    expect(parseJsonlContent(jsonl([claudeUser('<artifact-content-authored-by-others/>')]))).toMatchObject([]);
+  });
+
+  it('accepts trailing whitespace on closing tags without exposing a turn or summary', async () => {
+    const hidden = '<teammate-message>hidden</teammate-message \n>';
+    const file = await fixture([claudeUser(hidden), claudeUser(monitor.replace('</task-notification>', '</task-notification >'))]);
+    for (const page of [await parseSessionFile(file), await readClaudeTurn(file)]) {
+      expect(page.entries).toMatchObject([{ type: 'task-notification', event: 'codex cliState: idle' }]);
+      expect(page.summary).toBeUndefined();
+    }
+  });
+
+  it('recovers complete notifications after a truncated delivery without losing adjacent text', () => {
+    const truncated = '<task-notification><task-id>broken</task-id>';
+    expect(parseJsonlContent(jsonl([claudeUser(`before${truncated}${monitor}after`)]))).toMatchObject([
+      { type: 'task-notification', event: 'codex cliState: idle' }, { type: 'user-message', text: 'beforeafter' },
+    ]);
+    expect(parseJsonlContent(jsonl([claudeUser(`before${truncated}`)]))).toMatchObject([{ text: 'before' }]);
+  });
+
+  it('distinguishes delivered notifications from quoted XML in fields and wrappers', () => {
+    const event = 'Output: <status>failed</status>';
+    const delivery = wrap(`<summary>Monitor</summary><event>${event}</event>`);
+    const records = [
+      `<system-reminder>${delivery}</system-reminder>`, `<teammate-message>${completion}</teammate-message>`,
+      `<teammate-message>Example: ${delivery}</teammate-message>`, `<bash-stdout>${delivery}</bash-stdout>`,
+      `<task-notification><future>${completion}</future></task-notification>`,
+    ];
+    expect(parseJsonlContent(jsonl(records.map(claudeUser)))).toMatchObject([
+      { type: 'task-notification', event }, { type: 'task-notification', status: 'completed', result: 'Details' },
+    ]);
+  });
+
+  it.each([false, true])('keeps commands and surrounding user text in the same turn (array=%s)', async (array) => {
+    const user = (text: string) => claudeUser(array ? [{ type: 'text', text }] : text);
+    const skill = '<skill-format>true</skill-format>';
+    const file = await fixture([
+      user(`<command-name>/model</command-name>\n${skill}\nkeep this`),
+      user('<command-name>/exit</command-name>last instruction'),
+    ]);
+    const latest = await readClaudeTurn(file);
+    expect(latest.entries).toMatchObject([{ type: 'session-exit' }, { type: 'user-message', text: 'last instruction' }]);
+    expect((await readClaudeTurn(file, latest.startByteOffset)).entries).toMatchObject([
+      { type: 'user-message', text: '/model\nkeep this' },
+    ]);
+    expect(parseJsonlContent(jsonl([user(skill)]))).toMatchObject([{ type: 'user-message', text: skill }]);
+  });
+
+  it.each([32, 300_000])('keeps same-line notifications together at byte page boundaries (%i bytes)', async (padding) => {
+    const previous = claudeUser('字'.repeat(padding));
+    const file = await fixture([previous, claudeUser(monitor + completion)]);
+    const { size } = await fs.stat(file);
+    for (const page of [await readTailEntries(file, 1), await readEntriesBefore(file, size, 1)]) {
+      expect(page.entries).toMatchObject([{ type: 'task-notification', event: 'codex cliState: idle' }, { status: 'completed' }]);
+      expect(page.hasMore).toBe(true);
+      expect(page.startByteOffset).toBe(Buffer.byteLength(jsonl([previous])));
+      const older = await readEntriesBefore(file, page.startByteOffset, 1);
+      expect(older.entries).toMatchObject([{ type: 'user-message', text: previous.message.content }]);
+      expect(older.hasMore).toBe(false);
+    }
+  });
+});
 
 describe('Claude complete tool results', () => {
   it('serializes 6000 levels safely in initial, history and incremental reads', async () => {

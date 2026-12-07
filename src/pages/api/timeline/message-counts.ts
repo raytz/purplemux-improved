@@ -3,6 +3,7 @@ import { createReadStream } from 'fs';
 import { stat } from 'fs/promises';
 import { createInterface } from 'readline';
 import { isAllowedJsonlPath } from '@/lib/path-validation';
+import { isProtocolOnlyUserMessage } from '@/lib/session-parser';
 
 interface IRawEntry {
   type?: string;
@@ -66,12 +67,13 @@ const cacheSet = (key: string, counts: ICountResult, mtime: number, size: number
 
 const isRealUserMessage = (entry: IRawEntry): boolean => {
   const content = entry.message?.content;
-  if (typeof content === 'string') return content.length > 0;
+  if (typeof content === 'string') return content.length > 0 && !isProtocolOnlyUserMessage(entry.message);
   if (Array.isArray(content)) {
-    return content.some((c) => {
+    const hasBlock = content.some((c) => {
       if (typeof c !== 'object' || c === null) return false;
       return (c as { type?: string }).type !== 'tool_result';
     });
+    return hasBlock && !isProtocolOnlyUserMessage(entry.message);
   }
   return false;
 };

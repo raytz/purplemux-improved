@@ -34,6 +34,8 @@ describe('commit conversation evidence', () => {
   it('reads only human text from Claude, including text alongside an attachment', async () => {
     const file = await fixture([
       claudeUser('first'), claudeUser('<system-reminder>internal</system-reminder>'),
+      claudeUser('<task-notification><task-id>1</task-id><summary>Monitor</summary><event>idle</event></task-notification>'),
+      claudeUser('<task-notification><new-field>future</new-field></task-notification>'),
       { ...claudeUser('internal'), isSidechain: true }, { ...claudeUser('summary'), isCompactSummary: true },
       { ...claudeUser('metadata'), isMeta: true }, claudeToolResult('tool output'),
       { type: 'assistant', message: { role: 'assistant', content: 'assistant response' } },
@@ -63,10 +65,29 @@ describe('commit conversation evidence', () => {
     expect(await readCommitConversation(file, false)).toBe('/model\n\n/model opus');
   });
 
+  it('keeps every command name of a record that carries several commands', async () => {
+    const file = await fixture([
+      claudeUser(['<command-name>/model</command-name>', '<command-name>/compact</command-name><command-args>auto</command-args>']
+        .map(text => ({ type: 'text', text }))),
+    ]);
+    expect(await readCommitConversation(file, false)).toBe('/model\n/compact auto');
+  });
+
   it('preserves unmatched protocol tags while removing later complete tags', async () => {
     const prefix = '<system-reminder>'.repeat(500);
     const file = await fixture([claudeUser(`${prefix}<user-prompt-submit-hook>hook</user-prompt-submit-hook>request`)]);
     expect(await readCommitConversation(file, false)).toBe(`${prefix}request`);
+  });
+
+  it('retains split command arguments and strips a truncated result after user text', async () => {
+    const file = await fixture([
+      claudeUser(['<command-name>/model</command-name>', '<command-args>opus</command-args>', '<skill-format>true</skill-format>']
+        .map(text => ({ type: 'text', text }))),
+      claudeUser('请检查 <task-notification><result>partial'),
+      claudeUser(['<command-name>/model</command-name>', '<command-args>opus</command-args>', 'next instruction']
+        .map(text => ({ type: 'text', text }))),
+    ]);
+    expect(await readCommitConversation(file, false)).toBe('/model opus\n\n请检查\n\n/model opus\nnext instruction');
   });
 
   it('preserves all five recent messages when they fit and spends the rest on the earliest request', async () => {

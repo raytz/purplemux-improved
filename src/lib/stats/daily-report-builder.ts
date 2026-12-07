@@ -5,6 +5,7 @@ import { createReadStream } from 'fs';
 import readline from 'readline';
 import { callAgentText } from '@/lib/agent-text';
 import { getConfig, type TNoteSummaryProvider } from '@/lib/config-store';
+import { isProtocolOnlyUserMessage } from '@/lib/session-parser';
 import { collectJsonlFiles } from './stats-cache';
 import type { IDailyReportDay } from '@/types/stats';
 
@@ -115,7 +116,7 @@ const extractSessionsForDate = async (targetDate: string): Promise<ISessionData[
               const match = text.match(/<command-name>\/([^<]+)<\/command-name>/);
               text = `[Command: ${match ? match[1] : 'unknown'}]`;
             }
-            if (text.includes('<local-command-caveat>') || text.includes('<task-notification>')) {
+            if (isProtocolOnlyUserMessage(message)) {
               continue;
             }
             if (text.trim()) {
