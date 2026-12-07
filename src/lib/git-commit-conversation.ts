@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline';
 import { collectAllTabs, parseSessionName, readLayoutFile, resolveLayoutFile } from '@/lib/layout-store';
 import { resolveProviderJsonlPath } from '@/lib/path-validation';
 import { getProvider } from '@/lib/providers';
-import { INTERRUPT_PREFIX, stripProtocolTags } from '@/lib/session-parser';
+import { INTERRUPT_PREFIX, readClaudeUserText } from '@/lib/session-parser';
 import { getTabAgentProviderId } from '@/lib/tab-agent-identity';
 
 const TEXT_LIMIT = 24_000;
@@ -36,7 +36,8 @@ const humanText = (line: string, codex: boolean): string => {
     || record.sourceToolAssistantUUID || (record.message?.role && record.message.role !== 'user')) return '';
   const content = record.message?.content;
   const parts = typeof content === 'string' ? [content] : textBlocks(content);
-  return parts.map((part) => stripProtocolTags(part, true)).filter((text) => text && !text.startsWith(INTERRUPT_PREFIX)
+  const { textParts } = readClaudeUserText(parts, { preserveCommand: true });
+  return textParts.filter((text) => !text.startsWith(INTERRUPT_PREFIX)
     && !/^<(?:task-notification|teammate-message)\b/.test(text)).join('\n');
 };
 

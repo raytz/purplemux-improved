@@ -5,6 +5,7 @@ import { createReadStream } from 'fs';
 import readline from 'readline';
 import { callAgentText } from '@/lib/agent-text';
 import { getConfig, type TNoteSummaryProvider } from '@/lib/config-store';
+import { readClaudeUserText, userTextBlocks } from '@/lib/session-parser';
 import { collectJsonlFiles } from './stats-cache';
 import type { IDailyReportDay } from '@/types/stats';
 
@@ -97,28 +98,11 @@ const extractSessionsForDate = async (targetDate: string): Promise<ISessionData[
             const message = entry.message as Record<string, unknown> | undefined;
             if (!message) continue;
             const content = message.content;
-            let text = '';
-
-            if (typeof content === 'string') {
-              text = content.slice(0, 300);
-            } else if (Array.isArray(content)) {
-              const texts: string[] = [];
-              for (const c of content) {
-                if (typeof c === 'object' && c !== null && (c as Record<string, unknown>).type === 'text') {
-                  texts.push(String((c as Record<string, unknown>).text ?? '').slice(0, 300));
-                }
-              }
-              text = texts.join(' | ');
-            }
-
-            if (text.includes('<command-message>')) {
-              const match = text.match(/<command-name>\/([^<]+)<\/command-name>/);
-              text = `[Command: ${match ? match[1] : 'unknown'}]`;
-            }
-            if (text.includes('<local-command-caveat>') || text.includes('<task-notification>')) {
-              continue;
-            }
-            if (text.trim()) {
+            const { textParts, commands, hasProtocol } = readClaudeUserText(userTextBlocks(content));
+            const text = textParts.length ? textParts.join(' | ') : commands.map(command =>
+              `[Command: ${command.split(/\s/, 1)[0].replace(/^\//, '')}]`).join(' | ');
+            const hasNonTextBlock = Array.isArray(content) && content.some(block => block?.type !== 'text');
+            if (text || (hasProtocol && hasNonTextBlock)) {
               userMessages.push({ time: ts.slice(11, 16), text: text.slice(0, 200) });
             }
           }

@@ -4,6 +4,7 @@ import path from 'path';
 import os from 'os';
 import readline from 'readline';
 import dayjs from 'dayjs';
+import { isProtocolOnlyUserMessage } from '@/lib/session-parser';
 import type {
   IStatsCache,
   IStatsCacheDailyActivity,
@@ -13,7 +14,7 @@ import type {
   ITokenBreakdown,
 } from '@/types/stats';
 
-const CACHE_VERSION = 3;
+const CACHE_VERSION = 4;
 const CACHE_DIR = path.join(os.homedir(), '.purplemux', 'stats');
 const CACHE_PATH = path.join(CACHE_DIR, 'cache.json');
 const PROJECTS_DIR = path.join(os.homedir(), '.claude', 'projects');
@@ -111,17 +112,20 @@ const parseDaysFromFile = async (
         const daySessions = sessionsByDay.get(date)!;
 
         if (type === 'user') {
-          day.messageCount++;
-          day.hourCounts[hour] = (day.hourCounts[hour] ?? 0) + 1;
+          const messages = isProtocolOnlyUserMessage(entry.message) ? 0 : 1;
+          if (messages) {
+            day.messageCount++;
+            day.hourCounts[hour] = (day.hourCounts[hour] ?? 0) + 1;
+          }
 
           if (sessionId) {
             const sess = daySessions.get(sessionId);
             if (sess) {
-              sess.messages++;
+              sess.messages += messages;
               if (timestamp > sess.end) sess.end = timestamp;
               if (timestamp < sess.start) sess.start = timestamp;
             } else {
-              daySessions.set(sessionId, { start: timestamp, end: timestamp, messages: 1 });
+              daySessions.set(sessionId, { start: timestamp, end: timestamp, messages });
             }
           }
         }
@@ -255,6 +259,7 @@ const readCache = async (): Promise<IStatsFileCache | null> => {
     const content = await fs.readFile(CACHE_PATH, 'utf-8');
     const raw = JSON.parse(content) as IStatsFileCache;
     if (raw.version !== CACHE_VERSION) return null;
+    if (!raw.days || typeof raw.days !== 'object') return null;
     return raw;
   } catch {
     return null;

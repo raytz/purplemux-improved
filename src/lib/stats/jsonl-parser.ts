@@ -3,6 +3,7 @@ import { createReadStream } from 'fs';
 import path from 'path';
 import os from 'os';
 import readline from 'readline';
+import { isProtocolOnlyUserMessage } from '@/lib/session-parser';
 import type { IProjectStats, ISessionStats, TPeriod } from '@/types/stats';
 import { isWithinPeriod } from './period-filter';
 import { shortenCwd } from './daily-report-builder';
@@ -97,7 +98,7 @@ const parseJsonlStream = async (
         if (timestamp < agg.startedAt) agg.startedAt = timestamp;
         if (timestamp > agg.lastActivityAt) agg.lastActivityAt = timestamp;
 
-        if (type === 'user') {
+        if (type === 'user' && !isProtocolOnlyUserMessage(entry.message)) {
           agg.messageCount++;
         }
 

@@ -16,7 +16,7 @@ import type {
   ITimelineToolCall,
   ITimelineToolResult,
   ITimelineAgentGroup,
-  ITimelineTaskNotification,
+  TTimelineTaskNotification,
   ITimelineTaskProgress,
   ITimelinePlan,
   ITimelineAskUserQuestion,
@@ -192,84 +192,188 @@ export const summarizeToolResult = (content: string | unknown[], isError: boolea
 };
 
 const PROTOCOL_TAGS = [
-  'local-command-caveat',
+  'bash-input',
+  'bash-stdout',
+  'bash-stderr',
+  'bash-exit-code',
   'local-command-stdout',
+  'local-command-stderr',
+  'local-command-caveat',
   'command-name',
   'command-message',
   'command-args',
-  'user-prompt-submit-hook',
+  'task-notification',
+  'agent-message',
+  'teammate-message',
+  'cross-session-message',
+  'remote-review',
+  'slack-ping',
+  'slack-tag-message',
+  'tick',
+  'fetched-web-content',
+  'untrusted-widget-state',
+  'coordinator-relay',
+  'artifact-type-instructions',
+  'cowritten-artifact-html',
+  'artifact-content-authored-by-others',
+  'artifact-file-content',
+  'artifact-origin-notes',
+  'artifact-stored-declaration',
+  'channel',
   'system-reminder',
+  'system_reminder',
+  'function_results',
+  'tool_use_error',
+  'sandbox_violations',
+  'persisted-output',
+  'total_tokens',
+  'user-prompt-submit-hook',
 ];
 
-const PROTOCOL_OPEN = new RegExp(`<(${PROTOCOL_TAGS.join('|')})`, 'g');
+const PROTOCOL_TAG = new RegExp(`<(\\/?)(${PROTOCOL_TAGS.join('|')})(?=[\\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>`, 'g');
+const FIELD_TAG = /<(\/?)([\w:-]+)(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>/g;
+const NOTIFICATION_FIELD_START = /^\s*<(?:task-id|summary|status|event|result|usage|total_tokens|tool_uses|duration_ms|output-file|tool-use-id|note)(?=[\s/>])/;
 
-export const stripProtocolTags = (text: string, preserveCommand = false): string => {
-  let cursor = 0;
-  const parts: string[] = [];
-  const unclosed = new Set<string>();
-  let command = '';
-  let args = '';
-  PROTOCOL_OPEN.lastIndex = 0;
-  while (true) {
-    const start = PROTOCOL_OPEN.exec(text);
-    if (!start) break;
-    const tag = start[1];
-    if (unclosed.has(tag)) continue;
-    const tagEnd = text.indexOf('>', PROTOCOL_OPEN.lastIndex);
-    if (tagEnd === -1) break;
-    const closingTag = `</${tag}>`;
-    const end = text.indexOf(closingTag, tagEnd + 1);
-    if (end === -1) {
-      unclosed.add(tag);
+// 自闭合形态仍需消费的指令标记；其余标签的自闭合字样按用户正文保留。
+const SELF_CLOSING_DIRECTIVES = new Set(['task-notification', 'artifact-content-authored-by-others']);
+
+interface IProtocolBlock {
+  tag: string;
+  start: number;
+  contentStart: number;
+  contentEnd: number;
+  end: number;
+}
+
+const findProtocolBlocks = (text: string, tagPattern = PROTOCOL_TAG) => {
+  const blocks: IProtocolBlock[] = [];
+  const pending = new Map<string, IProtocolBlock[]>();
+  for (const match of text.matchAll(tagPattern)) {
+    const [token, closing, tag] = match;
+    const end = match.index + token.length;
+    if (closing) {
+      if (!/^<\/[\w:-]+\s*>$/.test(token)) continue;
+      const block = pending.get(tag)?.pop();
+      if (block) {
+        block.contentEnd = match.index;
+        block.end = end;
+      }
       continue;
     }
-    parts.push(text.slice(cursor, start.index));
-    if (preserveCommand) {
-      if (tag === 'command-name') command = text.slice(tagEnd + 1, end).trim();
-      if (tag === 'command-args') args = text.slice(tagEnd + 1, end).trim();
+    const selfClosing = token.endsWith('/>');
+    if (selfClosing && !SELF_CLOSING_DIRECTIVES.has(tag)) continue;
+    const block = { tag, start: match.index, contentStart: end, contentEnd: end, end: selfClosing ? end : 0 };
+    blocks.push(block);
+    if (!selfClosing) {
+      const stack = pending.get(tag);
+      if (stack) stack.push(block);
+      else pending.set(tag, [block]);
     }
-    cursor = end + closingTag.length;
-    PROTOCOL_OPEN.lastIndex = cursor;
   }
-  parts.push(text.slice(cursor));
-  return parts.join('').trim() || (command ? [command, args].filter(Boolean).join(' ') : '');
+  return blocks;
 };
 
-const COMMAND_NAME_RE = /<command-name>\s*(.*?)\s*<\/command-name>/;
-const COMMAND_ARGS_RE = /<command-args>\s*(.*?)\s*<\/command-args>/;
-
-const extractCommandName = (text: string): string | null => {
-  const match = text.match(COMMAND_NAME_RE);
-  if (!match) return null;
-  const name = match[1];
-  const argsMatch = text.match(COMMAND_ARGS_RE);
-  return argsMatch ? `${name} ${argsMatch[1]}` : name;
+const readProtocolText = (text: string, onTaskNotification?: (xml: string) => void) => {
+  let cursor = 0;
+  const parts: string[] = [];
+  let command = '';
+  let args = '';
+  let truncated = false;
+  const blocks = findProtocolBlocks(text);
+  const firstContent = text.search(/\S/);
+  for (const [index, { tag, start, contentStart, contentEnd, end }] of blocks.entries()) {
+    if (start < cursor) continue;
+    if (truncated && !(end && tag === 'task-notification')) continue;
+    if (!end) {
+      if (tag === 'task-notification' && (start === firstContent || NOTIFICATION_FIELD_START.test(text.slice(contentStart)))) {
+        parts.push(text.slice(cursor, start));
+        truncated = true;
+      }
+      continue;
+    }
+    if (!truncated) parts.push(text.slice(cursor, start));
+    truncated = false;
+    if (tag === 'command-name') command = text.slice(contentStart, contentEnd).trim();
+    if (tag === 'command-args') args = text.slice(contentStart, contentEnd).trim();
+    if (tag === 'task-notification' && contentEnd > contentStart) onTaskNotification?.(text.slice(contentStart, contentEnd));
+    if (onTaskNotification && (tag === 'system-reminder' || tag === 'system_reminder' || tag === 'teammate-message')) {
+      const child = blocks[index + 1];
+      if (child?.tag === 'task-notification' && child.end > 0 && child.end <= contentEnd &&
+          !text.slice(contentStart, child.start).trim() && !text.slice(child.end, contentEnd).trim()) {
+        onTaskNotification(text.slice(child.contentStart, child.contentEnd));
+      }
+    }
+    cursor = end;
+  }
+  if (!truncated) parts.push(text.slice(cursor));
+  return { text: parts.join(''), command, args, hasProtocol: truncated || cursor > 0 };
 };
+
+export const userTextBlocks = (content: unknown): string[] => {
+  if (typeof content === 'string') return [content];
+  if (!Array.isArray(content)) return [];
+  return content.flatMap(block => block?.type === 'text' && typeof block.text === 'string' ? [block.text] : []);
+};
+
+export const readClaudeUserText = (parts: string[], {
+  onTaskNotification, preserveCommand = false,
+}: { onTaskNotification?: (xml: string) => void; preserveCommand?: boolean } = {}) => {
+  const parsed = parts.map(part => readProtocolText(part, onTaskNotification));
+  const commandCount = parsed.filter(part => part.command).length;
+  const splitArgs = commandCount === 1 ? parsed.findLast(part => part.args)?.args : '';
+  const commands: string[] = [];
+  const textParts = parsed.map(part => {
+    const command = part.command && [part.command, part.args || splitArgs].filter(Boolean).join(' ');
+    if (command) commands.push(command);
+    const body = commandCount ? part.text.replace(/^[ \t]*<skill-format>true<\/skill-format>[ \t]*\r?$\n?/gm, '') : part.text;
+    return body.trim() || (preserveCommand ? command : '');
+  }).filter(Boolean);
+  return { textParts, commands, hasProtocol: parsed.some(part => part.hasProtocol) };
+};
+
+export const isProtocolOnlyUserMessage = (message: unknown): boolean => {
+  if (!message || typeof message !== 'object' || !('content' in message)) return false;
+  const { content } = message;
+  const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : content;
+  if (!Array.isArray(blocks)) return false;
+  if (blocks.some(block => block?.type !== 'text' || typeof block.text !== 'string')) return false;
+  const { hasProtocol, commands, textParts } = readClaudeUserText(blocks.map(block => block.text));
+  return hasProtocol && !commands.length && !textParts.length;
+};
+
+const visibleUserText = ({ textParts, commands }: ReturnType<typeof readClaudeUserText>) =>
+  [...commands.filter(command => command !== '/exit'), ...textParts].join('\n');
 
 // --- Task Notification Parsing ---
 
-const TASK_NOTIFICATION_RE = /<task-notification>([\s\S]*?)<\/task-notification>/;
-
-const extractTag = (xml: string, tag: string): string | undefined => {
-  const re = new RegExp(`<${tag}>([\\s\\S]*?)<\\/${tag}>`);
-  const m = xml.match(re);
-  return m ? m[1].trim() : undefined;
+const readNotificationFields = (xml: string) => {
+  const fields = new Map<string, string>();
+  let cursor = 0;
+  for (const block of findProtocolBlocks(xml, FIELD_TAG)) {
+    if (!block.end || block.start < cursor) continue;
+    if (!fields.has(block.tag)) fields.set(block.tag, xml.slice(block.contentStart, block.contentEnd).trim());
+    cursor = block.end;
+  }
+  return fields;
 };
 
-const parseTaskNotification = (text: string, timestamp: number): ITimelineTaskNotification | null => {
-  const match = text.match(TASK_NOTIFICATION_RE);
-  if (!match) return null;
+const parseTaskNotification = (xml: string, timestamp: number): TTimelineTaskNotification | null => {
+  const fields = readNotificationFields(xml);
+  const taskId = fields.get('task-id');
+  const status = fields.get('status');
+  const summary = fields.get('summary');
+  if (!taskId || !summary) return null;
+  if (status === undefined) {
+    const event = fields.get('event');
+    return event ? { id: nanoid(), type: 'task-notification', timestamp, taskId, summary, event } : null;
+  }
+  if (!status) return null;
 
-  const xml = match[1];
-  const taskId = extractTag(xml, 'task-id');
-  const status = extractTag(xml, 'status');
-  const summary = extractTag(xml, 'summary');
-  if (!taskId || !status || !summary) return null;
-
-  const result = extractTag(xml, 'result');
-  const totalTokens = extractTag(xml, 'total_tokens');
-  const toolUses = extractTag(xml, 'tool_uses');
-  const durationMs = extractTag(xml, 'duration_ms');
+  const result = fields.get('result');
+  const usageFields = readNotificationFields(fields.get('usage') ?? '');
+  const totalTokens = usageFields.get('total_tokens') ?? fields.get('total_tokens');
+  const toolUses = usageFields.get('tool_uses') ?? fields.get('tool_uses');
+  const durationMs = usageFields.get('duration_ms') ?? fields.get('duration_ms');
 
   const usage = (totalTokens || toolUses || durationMs)
     ? {
@@ -471,45 +575,17 @@ const parseSingleEntry = (raw: unknown, base: z.infer<typeof BaseEntrySchema>): 
 
     const entries: ITimelineEntry[] = [];
     const content = parsed.data.message.content;
+    const collectNotification = (xml: string) => {
+      const notification = parseTaskNotification(xml, timestamp);
+      if (notification) entries.push(notification);
+    };
 
-    if (typeof content === 'string') {
-      const taskNotif = parseTaskNotification(content, timestamp);
-      if (taskNotif) return [taskNotif];
-
-      const commandName = extractCommandName(content);
-      if (commandName) {
-        if (commandName === '/exit') {
-          return [{
-            id: nanoid(),
-            type: 'session-exit',
-            timestamp,
-          } satisfies ITimelineSessionExit];
-        }
-        entries.push({
-          id: nanoid(),
-          type: 'user-message',
-          timestamp,
-          text: commandName,
-        } satisfies ITimelineUserMessage);
-        return entries;
-      }
-      const cleaned = stripProtocolTags(content);
-      if (cleaned) {
-        entries.push({
-          id: nanoid(),
-          type: 'user-message',
-          timestamp,
-          text: cleaned,
-        } satisfies ITimelineUserMessage);
-      }
-      return entries;
-    }
-
+    const items = typeof content === 'string' ? [] : content;
     if (
-      content.length === 1 &&
-      content[0].type === 'text' &&
-      'text' in content[0] &&
-      (content[0] as { text: string }).text.startsWith(INTERRUPT_PREFIX)
+      items.length === 1 &&
+      items[0].type === 'text' &&
+      'text' in items[0] &&
+      (items[0] as { text: string }).text.startsWith(INTERRUPT_PREFIX)
     ) {
       return [{
         id: nanoid(),
@@ -518,14 +594,15 @@ const parseSingleEntry = (raw: unknown, base: z.infer<typeof BaseEntrySchema>): 
       } satisfies ITimelineInterrupt];
     }
 
-    const userTextParts: string[] = [];
+    const cleaned = readClaudeUserText(userTextBlocks(content), { onTaskNotification: collectNotification });
+    for (const command of cleaned.commands) {
+      if (command === '/exit') entries.push({ id: nanoid(), type: 'session-exit', timestamp } satisfies ITimelineSessionExit);
+    }
+    const text = visibleUserText(cleaned);
     const userImages: string[] = [];
     const imageHashes: string[] = [];
-    for (const item of content) {
-      if (item.type === 'text' && 'text' in item) {
-        const cleaned = stripProtocolTags((item as { text: string }).text);
-        if (cleaned) userTextParts.push(cleaned);
-      } else if (item.type === 'image' && 'source' in item) {
+    for (const item of items) {
+      if (item.type === 'image' && 'source' in item) {
         const src = (item as { source?: { type?: string; media_type?: string; data?: string } }).source;
         if (src?.type === 'base64' && src.data) {
           userImages.push(`data:${src.media_type ?? 'image/png'};base64,${src.data}`);
@@ -533,17 +610,17 @@ const parseSingleEntry = (raw: unknown, base: z.infer<typeof BaseEntrySchema>): 
         }
       }
     }
-    if (userTextParts.length > 0 || userImages.length > 0) {
+    if (text || userImages.length > 0) {
       entries.push({
         id: nanoid(),
         type: 'user-message',
         timestamp,
-        text: userTextParts.join('\n'),
+        text,
         ...(userImages.length > 0 ? { images: userImages, imageHashes } : {}),
       } satisfies ITimelineUserMessage);
     }
 
-    for (const item of content) {
+    for (const item of items) {
       if (item.type === 'tool_result' && 'tool_use_id' in item) {
         const c = item as { tool_use_id: string; is_error?: boolean; content?: unknown };
 
@@ -601,35 +678,15 @@ const createAgentGroup = (
     };
   }
 
-  let description = '';
-  for (const { raw } of rawEntries) {
-    const r = raw as Record<string, unknown>;
-    if (r.type === 'user' && r.message) {
-      const msg = r.message as Record<string, unknown>;
-      const c = msg.content;
-      if (typeof c === 'string') {
-        description = c.slice(0, 100);
-        break;
-      }
-      if (Array.isArray(c)) {
-        for (const ci of c) {
-          const item = ci as Record<string, unknown>;
-          if (item.type === 'text' && typeof item.text === 'string') {
-            description = item.text.slice(0, 100);
-            break;
-          }
-        }
-        if (description) break;
-      }
-    }
-  }
+  const firstUserMessage = entries.find((entry): entry is ITimelineUserMessage =>
+    entry.type === 'user-message' && Boolean(entry.text));
 
   return {
     id: nanoid(),
     type: 'agent-group',
     timestamp,
     agentType: 'Unknown',
-    description: description || 'Sub-agent',
+    description: firstUserMessage?.text.slice(0, 100) ?? 'Sub-agent',
     entryCount: rawEntries.length,
     entries,
   };
@@ -729,18 +786,7 @@ const parseContent = (content: string, filePath?: string): IParseResult => {
       if (!sessionSummary && base.data.type === 'user') {
         const userParsed = UserEntrySchema.safeParse(raw);
         if (userParsed.success) {
-          const content = userParsed.data.message.content;
-          if (typeof content === 'string') {
-            const cleaned = stripProtocolTags(content);
-            if (cleaned) sessionSummary = cleaned;
-          } else if (Array.isArray(content)) {
-            for (const item of content) {
-              if (item.type === 'text' && 'text' in item) {
-                const cleaned = stripProtocolTags((item as { text: string }).text);
-                if (cleaned) { sessionSummary = cleaned; break; }
-              }
-            }
-          }
+          sessionSummary = readClaudeUserText(userTextBlocks(userParsed.data.message.content)).textParts[0];
         }
       }
       if (base.data.type === 'custom-title') {
@@ -776,7 +822,6 @@ const parseContent = (content: string, filePath?: string): IParseResult => {
   const entries: ITimelineEntry[] = [];
   const entryLineOffsets: number[] = [];
   let lastAgentHint: { agentType: string; description: string } | null = null;
-  let skipNextUser = false;
   let planFilePath: string | null = null;
   let i = 0;
 
@@ -830,18 +875,9 @@ const parseContent = (content: string, filePath?: string): IParseResult => {
       continue;
     }
 
-    if (base.type === 'user' && skipNextUser) {
-      skipNextUser = false;
-      i++;
-      continue;
-    }
-
     const parsed = parseSingleEntry(raw, base);
 
     for (const entry of parsed) {
-      if (!childTranscript && entry.type === 'user-message' && entry.text.startsWith('/')) {
-        skipNextUser = true;
-      }
       if (entry.type === 'tool-call' && entry.toolName === 'Agent') {
         const assistantParsed = AssistantEntrySchema.safeParse(raw);
         if (assistantParsed.success) {
@@ -946,12 +982,10 @@ const readChunk = async (
   try {
     const buffer = Buffer.alloc(readSize);
     await handle.read(buffer, 0, readSize, from);
-    const raw = buffer.toString('utf-8');
-    if (from === 0) return { content: raw, validFrom: 0 };
-    const firstNewline = raw.indexOf('\n');
+    if (from === 0) return { content: buffer.toString('utf-8'), validFrom: 0 };
+    const firstNewline = buffer.indexOf(0x0a);
     if (firstNewline < 0) return { content: '', validFrom: to };
-    const validFrom = from + Buffer.byteLength(raw.slice(0, firstNewline + 1), 'utf-8');
-    return { content: raw.slice(firstNewline + 1), validFrom };
+    return { content: buffer.toString('utf-8', firstNewline + 1), validFrom: from + firstNewline + 1 };
   } finally {
     await handle.close();
   }
@@ -966,15 +1000,11 @@ export const readClaudeTurn = async (filePath: string, beforeByte?: number): Pro
       const parsed = UserEntrySchema.safeParse(raw);
       if (!parsed.success) return false;
       const content = parsed.data.message.content;
-      if (typeof content === 'string') {
-        if (parseTaskNotification(content, 0)) return false;
-        const command = extractCommandName(content);
-        return command ? command !== '/exit' : Boolean(stripProtocolTags(content));
-      }
+      const visibleText = visibleUserText(readClaudeUserText(userTextBlocks(content)));
+      if (typeof content === 'string') return Boolean(visibleText);
       if (content.length === 1 && content[0].type === 'text' &&
         typeof content[0].text === 'string' && content[0].text.startsWith(INTERRUPT_PREFIX)) return false;
-      return content.some((item) => {
-        if (item.type === 'text' && typeof item.text === 'string') return Boolean(stripProtocolTags(item.text));
+      return Boolean(visibleText) || content.some((item) => {
         if (item.type !== 'image' || !('source' in item)) return false;
         const source = item.source as { type?: string; data?: string } | undefined;
         return source?.type === 'base64' && Boolean(source.data);
@@ -994,6 +1024,14 @@ export const readClaudeTurn = async (filePath: string, beforeByte?: number): Pro
   };
 };
 
+const sliceEntryPage = (result: IParseResult, limit: number, from: number) => {
+  const offsets = result.entryLineOffsets;
+  let start = Math.max(0, result.entries.length - Math.max(1, limit));
+  while (start > 0 && offsets[start - 1] === offsets[start]) start--;
+  const startByteOffset = start > 0 ? from + offsets[start] : from;
+  return { entries: result.entries.slice(start), startByteOffset, hasMore: startByteOffset > 0 };
+};
+
 export const readTailEntries = async (
   filePath: string, maxEntries: number,
 ): Promise<IChunkReadResult> => {
@@ -1008,14 +1046,9 @@ export const readTailEntries = async (
     if (fileSize <= SMALL_FILE_THRESHOLD) {
       const content = await fs.readFile(filePath, 'utf-8');
       const result = parseContent(content, filePath);
-      const sliced = result.entries.length > maxEntries;
-      const sliceStart = sliced ? result.entries.length - maxEntries : 0;
-      const entries = sliced ? result.entries.slice(-maxEntries) : result.entries;
       return {
-        entries,
-        startByteOffset: sliced ? result.entryLineOffsets[sliceStart] : 0,
+        ...sliceEntryPage(result, maxEntries, 0),
         fileSize,
-        hasMore: sliced,
         errorCount: result.errorCount,
         summary: result.summary,
         customTitle: result.customTitle,
@@ -1029,17 +1062,9 @@ export const readTailEntries = async (
       if (!content) { chunkSize *= 2; continue; }
       const result = parseContent(content, filePath);
       if (result.entries.length >= maxEntries || from === 0) {
-        const sliced = result.entries.length > maxEntries;
-        const sliceStart = sliced ? result.entries.length - maxEntries : 0;
-        const entries = sliced ? result.entries.slice(-maxEntries) : result.entries;
-        const startByteOffset = sliced
-          ? validFrom + result.entryLineOffsets[sliceStart]
-          : (from === 0 ? 0 : validFrom);
         return {
-          entries,
-          startByteOffset,
+          ...sliceEntryPage(result, maxEntries, validFrom),
           fileSize,
-          hasMore: startByteOffset > 0,
           errorCount: result.errorCount,
           summary: result.summary,
           customTitle: result.customTitle,
@@ -1073,20 +1098,9 @@ export const readEntriesBefore = async (
       if (content) {
         const result = parseContent(content, filePath);
         if (result.entries.length >= maxEntries || from === 0) {
-          const sliced = result.entries.length > maxEntries;
-          let sliceStart = sliced ? result.entries.length - maxEntries : 0;
-          while (childTranscript && sliceStart > 0 && result.entryLineOffsets[sliceStart - 1] === result.entryLineOffsets[sliceStart]) {
-            sliceStart--;
-          }
-          const entries = result.entries.slice(sliceStart);
-          const startByteOffset = sliced
-            ? validFrom + result.entryLineOffsets[sliceStart]
-            : (from === 0 ? 0 : validFrom);
           return {
-            entries,
-            startByteOffset,
+            ...sliceEntryPage(result, maxEntries, validFrom),
             fileSize: stat.size,
-            hasMore: startByteOffset > 0,
             errorCount: result.errorCount,
           };
         }
