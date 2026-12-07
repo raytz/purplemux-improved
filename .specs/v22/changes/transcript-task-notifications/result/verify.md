@@ -1,5 +1,12 @@
 # 验证记录
 
+## PR #111 审查回归
+
+- 修复前执行 `pnpm exec vitest run tests/unit/lib/{session-parser-claude,git-commit-conversation,daily-report-protocol-count}.test.ts`，65 项通过，4 项失败。两个时间线用例丢失第一条命令，提交对话把第二次 `/model` 的参数复制给第一次调用，日报提示词缺少通知后的请求。修复后同一组 69 项全部通过。
+- 验收 17 覆盖完整历史、增量和按轮读取，以及提交对话。`/model` 后接 `/compact auto` 或 `/model auto` 均逐条保留。单命令的跨块参数用例继续通过。
+- 验收 18 检查传给 `callAgentText` 的实际提示词。长通知后的字符串请求和另一条记录的数组请求均可见，命令摘要保留 `[Command: model]`，提示词无原始通知及内部结果。
+- 扩大回归范围后，时间线、分页、统计、日报、通知、提交对话和会话头部计数共 18 个文件、171 项通过。`pnpm exec tsc --noEmit --incremental false`、`pnpm lint` 和 `git diff --check HEAD` 均通过。本轮未运行生产构建或浏览器验证。
+
 验证日期为 2026-12-07。工作树复用了主工作区的 `node_modules`，两者的 `pnpm-lock.yaml` 逐字节相同。
 
 | 验收项 | 实际检查与结果 |
@@ -69,7 +76,7 @@
 | 缓存结构校验 | 写入 `{"version":4,"lastComputedDate":"<昨日>"}`（缺 `days`）后 `getStatsCache()` 不再抛 `TypeError`，按重建路径生成第 4 版缓存并写入正确计数；`days` 为 `null` 时同样重建。 |
 | 日报计数 | 隔离 HOME 下 4 条 `user` 记录（正文、系统提醒、命令输出、命令记录）生成的摘要提示词为 `msgs=2`，只含正文与命令记录，首条消息为正文，不含任何信封标签。 |
 | 会话头部计数 | Claude 记录 5 条（正文、系统提醒、队友信封、工具结果、助手回复）计为用户消息 1 条、助手消息 1 条、工具 0 次；Codex 用例计数不变。 |
-| 语料实测 | 在日报实际读取的 16 个转录文件上，日报用户消息数由 53 条降至 45 条，会话头部由 81 条降至 45 条，与统计页一致。 |
+| 语料实测 | 在日报与统计实际读取的文件集（`collectJsonlFiles()` 返回的 13 个转录文件）上，会话头部用户消息数由 55 条降至 29 条，日报用户消息数由 54 条降至 46 条；只统计 2026-12-07 当日时，日报由 10 条降至 8 条。两处共用同一信封判定。统计侧按规格第 8 条沿用原口径，把仅含 `tool_result` 块的记录计入用户消息数（这 13 个文件中 560 条），因此与前两者仍有该差距。 |
 | 真实转录回放 | 主转录已增长到 469 条 `user` 记录，重放后得到 1498 个条目、12 个用户气泡、19 条通知，以信封标签开头的气泡 0 个。其中 22 条纯信封记录按新口径计 0，447 条计入统计。 |
 | 自动化检查 | 原地 `pnpm tsc --noEmit` 通过；`pnpm lint` 报 `No issues found`；18 个相关测试文件 165 项全部通过、0 失败，耗时 28.85s。 |
 
@@ -87,3 +94,15 @@
 - 修复前执行 `pnpm exec vitest run tests/unit/lib/{session-parser-claude,git-commit-conversation}.test.ts`，原有 50 项通过，新增 13 项均失败。
 - 修复后执行 `pnpm exec vitest run tests/unit/lib/{transcript-notification-baseline,session-parser-claude,session-parser-codex,codex-jsonl-parser,timeline-turn-pagination,task-notification-item,git-commit-conversation,notification-center,notification-worker,question-notification,question-native-notification,claude-protocol-message-stats,child-session-history,agent-session-history-stats,timeline-server-initial-delivery,session-children}.test.ts`，162 项通过。另执行 `pnpm exec vitest run tests/unit/api/message-counts.test.ts tests/unit/lib/daily-report-protocol-count.test.ts`，3 项通过。
 - `pnpm exec tsc --noEmit --incremental false`、`pnpm lint` 和 `git diff --check HEAD` 均通过。本轮验证使用 JSONL 回归样本和既有组件测试，未执行浏览器实机验证或生产构建。
+
+## 第二轮多角度评审后的修正（2026-12-07，Claude Code）
+
+| 项目 | 本次实测 |
+| --- | --- |
+| 多命令名回归复现 | 把 `readClaudeUserText` 的文本块兜底改回改造前的全局命令写法后，新增的两条用例同时失败：解析器用例得到 `['/compact auto','/compact auto']`，提交对话用例得到 `'/compact auto\n/compact auto'`；恢复修复后两条均通过。 |
+| 修复后的行为 | 同一命令名分处不同文本块时仍合并为 `/model opus`；一条记录含 `/model` 与 `/compact auto` 两个命令名时，各块保留自己的命令，结果为 `['/model','/compact auto']`，提交对话输出 `/model\n/compact auto`。 |
+| 计数口径复核 | 用真实导出函数在 `collectJsonlFiles()` 返回的 13 个转录文件上复测：会话头部由 55 条降至 29 条，日报由 54 条降至 46 条，仅 2026-12-07 当日的日报由 10 条降至 8 条；统计侧统计到的非信封用户记录为 606 条，其中仅含 `tool_result` 块的记录 560 条，这部分沿用规格第 8 条的原口径。 |
+| 子代理分组边界 | 扫描 90 个转录文件：主转录中的侧链用户记录为 0 条，3748 条侧链用户记录全部位于 `subagents/` 下的子转录；子转录不参与分组，通知按顶层条目渲染，因此分组丢弃通知在当前语料不可达。 |
+| 自动化检查 | 原地 `pnpm tsc --noEmit` 无诊断；`pnpm lint` 报 `No issues found`；`pnpm exec vitest run` 全量 266 个测试文件中 265 个通过、1 个跳过，2718 项用例中 2704 项通过、14 项跳过，耗时 160.08s。 |
+
+本轮仍未重跑浏览器实机验证与生产构建，沿用上一轮记录。

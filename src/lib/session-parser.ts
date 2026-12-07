@@ -309,22 +309,26 @@ const readProtocolText = (text: string, onTaskNotification?: (xml: string) => vo
   return { text: parts.join(''), command, args, hasProtocol: truncated || cursor > 0 };
 };
 
-const userTextBlocks = (content: z.infer<typeof UserEntrySchema>['message']['content']) =>
-  typeof content === 'string' ? [content] : content.flatMap(block =>
-    block.type === 'text' && 'text' in block && typeof block.text === 'string' ? [block.text] : []);
+export const userTextBlocks = (content: unknown): string[] => {
+  if (typeof content === 'string') return [content];
+  if (!Array.isArray(content)) return [];
+  return content.flatMap(block => block?.type === 'text' && typeof block.text === 'string' ? [block.text] : []);
+};
 
 export const readClaudeUserText = (parts: string[], {
   onTaskNotification, preserveCommand = false,
 }: { onTaskNotification?: (xml: string) => void; preserveCommand?: boolean } = {}) => {
   const parsed = parts.map(part => readProtocolText(part, onTaskNotification));
-  const name = parsed.findLast(part => part.command)?.command;
-  const args = parsed.findLast(part => part.args)?.args;
-  const command = name ? [name, args].filter(Boolean).join(' ') : '';
+  const commandCount = parsed.filter(part => part.command).length;
+  const splitArgs = commandCount === 1 ? parsed.findLast(part => part.args)?.args : '';
+  const commands: string[] = [];
   const textParts = parsed.map(part => {
-    const body = name ? part.text.replace(/^[ \t]*<skill-format>true<\/skill-format>[ \t]*\r?$\n?/gm, '') : part.text;
-    return body.trim() || (preserveCommand && part.command ? command : '');
+    const command = part.command && [part.command, part.args || splitArgs].filter(Boolean).join(' ');
+    if (command) commands.push(command);
+    const body = commandCount ? part.text.replace(/^[ \t]*<skill-format>true<\/skill-format>[ \t]*\r?$\n?/gm, '') : part.text;
+    return body.trim() || (preserveCommand ? command : '');
   }).filter(Boolean);
-  return { textParts, command, hasProtocol: parsed.some(part => part.hasProtocol) };
+  return { textParts, commands, hasProtocol: parsed.some(part => part.hasProtocol) };
 };
 
 export const isProtocolOnlyUserMessage = (message: unknown): boolean => {
@@ -333,12 +337,12 @@ export const isProtocolOnlyUserMessage = (message: unknown): boolean => {
   const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : content;
   if (!Array.isArray(blocks)) return false;
   if (blocks.some(block => block?.type !== 'text' || typeof block.text !== 'string')) return false;
-  const { hasProtocol, command, textParts } = readClaudeUserText(blocks.map(block => block.text));
-  return hasProtocol && !command && !textParts.length;
+  const { hasProtocol, commands, textParts } = readClaudeUserText(blocks.map(block => block.text));
+  return hasProtocol && !commands.length && !textParts.length;
 };
 
-const visibleUserText = ({ textParts, command }: ReturnType<typeof readClaudeUserText>) =>
-  [command === '/exit' ? '' : command, ...textParts].filter(Boolean).join('\n');
+const visibleUserText = ({ textParts, commands }: ReturnType<typeof readClaudeUserText>) =>
+  [...commands.filter(command => command !== '/exit'), ...textParts].join('\n');
 
 // --- Task Notification Parsing ---
 
@@ -591,8 +595,8 @@ const parseSingleEntry = (raw: unknown, base: z.infer<typeof BaseEntrySchema>): 
     }
 
     const cleaned = readClaudeUserText(userTextBlocks(content), { onTaskNotification: collectNotification });
-    if (cleaned.command === '/exit') {
-      entries.push({ id: nanoid(), type: 'session-exit', timestamp } satisfies ITimelineSessionExit);
+    for (const command of cleaned.commands) {
+      if (command === '/exit') entries.push({ id: nanoid(), type: 'session-exit', timestamp } satisfies ITimelineSessionExit);
     }
     const text = visibleUserText(cleaned);
     const userImages: string[] = [];

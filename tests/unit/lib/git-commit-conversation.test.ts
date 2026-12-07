@@ -73,6 +73,14 @@ describe('commit conversation evidence', () => {
     expect(await readCommitConversation(file, false)).toBe('/model\n/compact auto');
   });
 
+  it('keeps arguments local even when the same command occurs twice', async () => {
+    const file = await fixture([claudeUser([
+      { type: 'text', text: '<command-name>/model</command-name>' },
+      { type: 'text', text: '<command-name>/model</command-name><command-args>opus</command-args>' },
+    ])]);
+    expect(await readCommitConversation(file, false)).toBe('/model\n/model opus');
+  });
+
   it('preserves unmatched protocol tags while removing later complete tags', async () => {
     const prefix = '<system-reminder>'.repeat(500);
     const file = await fixture([claudeUser(`${prefix}<user-prompt-submit-hook>hook</user-prompt-submit-hook>request`)]);

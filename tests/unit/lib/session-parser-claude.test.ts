@@ -40,13 +40,24 @@ describe('Claude transcript task notifications', () => {
   it('keeps the command of each block when a record carries several command names', () => {
     const combined = readClaudeUserText(['<command-name>/model</command-name>', '<command-args>opus</command-args>'], { preserveCommand: true });
     expect(combined.textParts).toEqual(['/model opus']);
-    expect(combined.command).toBe('/model opus');
+    expect(combined.commands).toEqual(['/model opus']);
 
     const several = readClaudeUserText([
       '<command-name>/model</command-name>',
       '<command-name>/compact</command-name><command-args>auto</command-args>',
     ], { preserveCommand: true });
     expect(several.textParts).toEqual(['/model', '/compact auto']);
+  });
+
+  it.each(['/compact', '/model'])('retains both commands when the second is %s across timeline readers', async (second) => {
+    const file = await fixture([claudeUser([
+      { type: 'text', text: '<command-name>/model</command-name>' },
+      { type: 'text', text: `<command-name>${second}</command-name><command-args>auto</command-args>` },
+    ])]);
+    const entries = [{ type: 'user-message', text: `/model\n${second} auto` }];
+    expect((await parseSessionFile(file)).entries).toMatchObject(entries);
+    expect((await parseIncremental(file, 0)).newEntries).toMatchObject(entries);
+    expect((await readClaudeTurn(file)).entries).toMatchObject(entries);
   });
 
   it('preserves same-name XML inside event and result bodies', () => {
