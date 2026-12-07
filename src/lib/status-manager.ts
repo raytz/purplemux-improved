@@ -1,7 +1,7 @@
 import { WebSocket } from 'ws';
 import { getWorkspaces, synchronizeSessionWorkflow } from '@/lib/workspace-store';
 import { readLayoutFile, resolveLayoutFile, collectAllTabs, updateTabCliStatus, updateTabAgentSummary, updateTabAgentState, parseSessionName, setLayoutReconciler } from '@/lib/layout-store';
-import { getAllPanesInfo, getListeningPorts, SAFE_SHELLS, getPaneTitle, getSessionCwd, getSessionPanePid } from '@/lib/tmux';
+import { capturePaneInputSnapshot, getAllPanesInfo, getListeningPorts, SAFE_SHELLS, getPaneTitle, getSessionCwd, getSessionPanePid } from '@/lib/tmux';
 import { getChildPids } from '@/lib/process-utils';
 import { getTabAgentProvider } from '@/lib/tab-agent-provider';
 import { getProvider } from '@/lib/providers/registry';
@@ -16,6 +16,7 @@ import { createRateLimitsWatcher } from '@/lib/rate-limits-watcher';
 import { createLogger } from '@/lib/logger';
 import { capturePaneAtWidth } from '@/lib/capture-at-width';
 import { isCodexTuiReadyContent } from '@/lib/codex-tui-ready-detector';
+import { readCodexInputState } from '@/lib/codex-input-state';
 import { isClaudeTuiReadyContent } from '@/lib/claude-tui-ready-detector';
 import { CODEX_PROVIDER_ID } from '@/lib/providers/codex';
 import { findCodexSessionById } from '@/lib/providers/codex/session-detection';
@@ -690,8 +691,9 @@ class StatusManager {
       log.warn('codex tui ready capture failed: %s', err);
       return null;
     });
-    if (!content) return false;
-    return isCodexTuiReadyContent(content);
+    if (content && isCodexTuiReadyContent(content)) return true;
+    const snapshot = await capturePaneInputSnapshot(entry.tmuxSession);
+    return !!snapshot && readCodexInputState(snapshot.content, snapshot.cursor, snapshot.paneTitle) === 'empty';
   }
 
   async recoverUnknownIfPending(tabId: string): Promise<{ recovered: boolean; reason?: string }> {

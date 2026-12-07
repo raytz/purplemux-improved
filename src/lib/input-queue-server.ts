@@ -31,7 +31,7 @@ export const getInputQueue = (): InputQueue => {
         const process = await checkTerminalProcess(sessionName);
         if (process.isSafe || process.processName === 'unknown') throw new InputDeliveryError('terminalNotReady');
         const snapshot = await capturePaneInputSnapshot(sessionName);
-        const inputState = snapshot ? readCodexInputState(snapshot.content, snapshot.cursor) : 'unknown';
+        const inputState = snapshot ? readCodexInputState(snapshot.content, snapshot.cursor, snapshot.paneTitle) : 'unknown';
         if (inputState !== 'empty') log.warn({ ...context, inputState }, 'input retained before paste');
         if (inputState === 'occupied') throw new InputDeliveryError('terminalHasDraft');
         if (inputState !== 'empty') throw new InputDeliveryError('terminalNotReady');

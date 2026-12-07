@@ -144,3 +144,26 @@
 - 只读采集 `IT-infrastructure` 标签页，正常空框在 343 列、光标 `(2, 24)` 时仍返回 `empty`。未向用户会话注入消息。
 - 修复后重新执行上一节列出的 10 个 Vitest 文件（启用真实 tmux 和 fish），213 项全部通过。新增服务端用例覆盖自动投递与显式重试，断言队首消息保留、粘贴及 Enter 均为 0 次。原生输入组件用例输出既有的图片 `src=""` 警告。
 - `pnpm exec tsc --noEmit --incremental false`、三个改动 TypeScript 文件的 ESLint、`git diff --check` 和 `pnpm build` 均退出 0。生产构建生成 24 个静态页面及 `dist/server.js`。
+
+## 移动端状态栏折行
+
+2026-12-07，基线 `46492057`。受影响标签页的服务端日志在 08:35 至 08:36 记录 12 次粘贴前 `unknown`。只读采集的 50×30 快照中，光标位于 `(2, 24)`，暗色占位符和上下边框完整。权限、上下文及中英文会话标题占三行，另有一行快捷键。旧检测器将其中的标题续行视为未知页脚。
+
+`src/lib/codex-input-state.ts` 使用已有的 `string-width` 按终端显示列宽判断下一个词是否能放进上一行，只在带框布局的页脚内合并同缩进的续行。物理边框、空行和快捷键行保留各自的边界。`src/lib/codex-tui-ready-detector.ts` 支持调用方提供已定位的提示符行，因此长状态栏仍可验证。队列仍使用原有的投递和回执流程。
+
+- 实现前执行检测器和队列服务端两组测试，69 项通过，3 项失败。普通及长折行快照均返回 `unknown`，50 列用例中的粘贴次数为 0。
+- 修复后通过 `capturePaneInputSnapshot` 只读复测同一标签页，实际带框快照返回 `empty`。服务端回归通过模拟队列验证一次正文粘贴、一次 Enter、收到回执后出队。未向用户会话发送测试消息，手机浏览器端到端发送尚未实测。
+- `PMUX_TEST_TMUX=1 PMUX_TEST_FISH=/usr/bin/fish pnpm exec vitest run tests/unit/lib/{codex-input-state,input-queue-server,codex-tui-ready-detector,input-queue,codex-input-receipt,tmux-paste,tmux-session-cwd,input-message-match,native-command-input,session-parser-codex,native-command-completion,codex-status-line}.test.ts` 通过 252 项。包括不完整或重复边框、草稿、状态栏中的独立未知行、宽屏及旧布局。
+- Node v24.14.1、pnpm 12.11.2。四个改动 TypeScript 文件通过 `pnpm exec eslint`，已有规格通过 `git ls-files --error-unmatch` 检查。
+- `pnpm exec tsc --noEmit --incremental false`、`git diff --check` 和 `pnpm build` 均通过。生产构建生成 24 个静态页面及 `dist/server.js`。
+
+## 移动端折行审查修正
+
+2026-12-07 完成验收 17、18。初次修复只用缩进和列宽推测续行。50 列下，独立的 `Network error · retrying` 可以混入状态栏，合法的 `Full Access` 与 `Context 50% used` 也可能互相拼接。另有启动轮询只检查末尾八行，空输入框位于长页脚上方时无法合成 `session-start`。
+
+- `src/lib/codex-input-state.ts` 保留可独立识别的状态行。需要拼接时逐字段验证，把自由文本尾段与同一 pane 的标题比对，兼容中英文标题的词间换行和词内换行。`src/lib/tmux.ts` 同时采集几何信息和标题，采样前后任一项变化就丢弃快照。
+- `src/lib/input-queue-server.ts` 与 `src/lib/status-manager.ts` 复用检测器。启动时先确认进程和常规提示符；常规检查未识别时，完整快照中的空框可触发已有的就绪转换。实际队列投递仍自行检查空框，等待本条消息回执。
+- 实现前的四组回归共 92 项通过、9 项失败、12 项跳过。另行增加“合法状态行后再接折行标题”的组合用例，先复现 `unknown`，修正独立行边界后通过。
+- `PMUX_TEST_TMUX=1 PMUX_TEST_FISH=/usr/bin/fish pnpm exec vitest run tests/unit/lib/{codex-input-state,input-queue-server,codex-review-state,codex-tui-ready-detector,input-queue,codex-input-receipt,tmux-paste,tmux-session-cwd,input-message-match,native-command-input,session-parser-codex,native-command-completion,codex-status-line,status-refresh-snapshot}.test.ts` 共 280 项通过。覆盖自动及手动重试时零写入、合法输入一次粘贴和一次 Enter、首次启动就绪与队列释放，以及 tmux 标题变化。
+- 只读复核原标签页的 50 列真实快照：使用实际 pane 标题返回 `empty`，对照使用无关标题返回 `unknown`。首次发送的生命周期由模拟终端与队列回归验证，未在手机浏览器中向真实会话发送消息。
+- `pnpm exec tsc --noEmit --incremental false`、九个改动 TypeScript 文件的 ESLint、`git diff --check`、规格跟踪检查及 `pnpm build` 通过。Next 生成 24 个静态页面，tsup 生成 `dist/server.js`。

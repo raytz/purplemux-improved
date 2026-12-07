@@ -108,6 +108,8 @@ export const deriveStateFromEvent = (event: ILastEvent | null, fallback: TCliSta
 
 **`inactive` handling**: it is just a default value, not a non-overwritable state. Even when a new tab starts in `inactive`, the first `session-start` hook promotes it to `idle`. (Previously both `inactive` and `cancelled` blocked transitions, which caused a bug where "start new conversation" would be stuck on `Creating new conversation...`. The `inactive` block was removed for that reason.)
 
+For a running Codex process, the startup poll can synthesize `session-start` before the first message. If the usual terminal capture cannot identify the prompt in its final eight lines, the poll takes the same pane snapshot used by queued delivery. It checks the cursor, frame, footer and pane title together. A verified empty composer lets the poll promote the tab to `idle` even when a wrapped footer fills the bottom of a mobile screen.
+
 ### Releasing `ready-for-review`
 
 The `ready-for-review → idle` transition only happens through the **`dismissTab` action**:

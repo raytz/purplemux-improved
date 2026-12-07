@@ -13,15 +13,15 @@ vi.mock('@/lib/logger', () => ({ createLogger: () => ({ debug: vi.fn(), warn: vi
 import { createSession, getSessionCwd, getSessionPanePid, getPaneCurrentCommand, capturePaneContent, capturePaneInputSnapshot, killSession } from '@/lib/tmux';
 
 describe('tmux input snapshots', () => {
-  const before = '%12 2 1 80 3';
+  const before = '%12 2 1 80 3 创建 GitHub tag | purplemux';
   const body = '\n› \x1b[2mplaceholder\x1b[0m\nfooter';
   it('preserves blank rows and ANSI styles together with geometry from one invocation', async () => {
     mocks.exec.mockClear().mockResolvedValueOnce({ stdout: `${before}\n${body}\n${before}\n` });
-    expect(await capturePaneInputSnapshot('session')).toEqual({ content: body, cursor: { x: 2, y: 1, width: 80 } });
+    expect(await capturePaneInputSnapshot('session')).toEqual({ content: body, cursor: { x: 2, y: 1, width: 80 }, paneTitle: '创建 GitHub tag | purplemux' });
     expect(mocks.exec).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['%13 2 1 80 3', '%12 4 1 80 3', '%12 2 1 81 3', ''])('rejects inconsistent geometry (case %#)', async (after) => {
+  it.each([before.replace('%12', '%13'), before.replace(' 2 ', ' 4 '), before.replace('80', '81'), before.replace('创建', '发布'), ''])('rejects inconsistent snapshots (case %#)', async (after) => {
     mocks.exec.mockResolvedValueOnce({ stdout: `${before}\n${body}\n${after}\n` });
     expect(await capturePaneInputSnapshot('session')).toBeNull();
   });
