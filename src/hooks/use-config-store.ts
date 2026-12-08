@@ -25,6 +25,8 @@ export interface IConfigInitialData {
   updatedAt?: string;
   /** Set on payloads that only carry the remote node's appearance settings. */
   remote?: boolean;
+  /** Set on remote SSR snapshots that also carry the hosting instance's local base config. */
+  localBase?: boolean;
   codexEnvironment?: TAgentEnvironment;
   claudeEnvironment?: TAgentEnvironment;
   appTheme?: string | null;
@@ -259,9 +261,16 @@ const useConfigStore = create<IConfigState>((set, get) => {
     // timestamps against local writes would permanently drop payloads whose
     // node clock runs behind this machine's.
     const isRemote = data.remote === true || useRemoteNodeStore.getState().activeNodeId !== null;
+    const isRemoteInitial = data.remote === true && data.localBase === true;
+    const preserveLocal = isRemote && !isRemoteInitial;
+    const preserveUnsetAppearance = data.remote === true && !isRemoteInitial;
     if (isRemote) {
-      if (data.updatedAt && remoteConfigUpdatedAt && data.updatedAt <= remoteConfigUpdatedAt) return;
-      if (data.updatedAt) remoteConfigUpdatedAt = data.updatedAt;
+      if (!isRemoteInitial && data.updatedAt && remoteConfigUpdatedAt && data.updatedAt <= remoteConfigUpdatedAt) return;
+      if (isRemoteInitial) {
+        remoteConfigUpdatedAt = data.updatedAt ?? '';
+      } else if (data.updatedAt) {
+        remoteConfigUpdatedAt = data.updatedAt;
+      }
     } else {
       if (data.updatedAt && configUpdatedAt && data.updatedAt <= configUpdatedAt) return;
       configUpdatedAt = data.updatedAt ?? '';
@@ -269,43 +278,44 @@ const useConfigStore = create<IConfigState>((set, get) => {
     }
     const current = get();
 
-    // A projected payload omits keys the node never set; only an explicit null
-    // clears the value. Non-remote payloads keep the previous nullish fallback.
+    // Runtime remote payloads omit keys the node never set; only an explicit null
+    // clears the value. Initial SSR payloads apply defaults for omitted keys so A's
+    // local appearance does not bleed into B.
     const appearanceValue = <T,>(key: keyof IConfigInitialData, fallback: T): T =>
-      data[key] !== undefined ? (data[key] as T) : data.remote === true ? current[key as keyof IConfigState] as T : fallback;
+      data[key] !== undefined ? (data[key] as T) : preserveUnsetAppearance ? current[key as keyof IConfigState] as T : fallback;
 
     set({
       appTheme: appearanceValue('appTheme', null),
       terminalTheme: appearanceValue('terminalTheme', null),
-      branchNameProvider: isRemote ? current.branchNameProvider : data.branchNameProvider === 'codex' ? 'codex' : 'claude',
-      branchNamePrompt: isRemote ? current.branchNamePrompt : data.branchNamePrompt ?? DEFAULT_BRANCH_NAME_PROMPT,
-      commitMessagePrompt: isRemote ? current.commitMessagePrompt : data.commitMessagePrompt ?? GIT_GENERATION_PROMPTS.commitMessagePrompt.defaultPrompt,
-      reviewDescriptionPrompt: isRemote ? current.reviewDescriptionPrompt : data.reviewDescriptionPrompt ?? GIT_GENERATION_PROMPTS.reviewDescriptionPrompt.defaultPrompt,
-      codexEnvironment: isRemote ? current.codexEnvironment : data.codexEnvironment ?? {},
-      claudeEnvironment: isRemote ? current.claudeEnvironment : data.claudeEnvironment ?? {},
-      dangerouslySkipPermissions: isRemote ? current.dangerouslySkipPermissions : data.dangerouslySkipPermissions ?? false,
-      claudeShowTerminal: isRemote ? current.claudeShowTerminal : data.claudeShowTerminal ?? true,
-      gitAskProvider: isRemote ? current.gitAskProvider : data.gitAskProvider === 'codex' ? 'codex' : 'claude',
-      noteSummaryProvider: isRemote ? current.noteSummaryProvider : data.noteSummaryProvider === 'codex' ? 'codex' : 'claude',
-      editorUrl: isRemote ? current.editorUrl : data.editorUrl ?? '',
-      editorPreset: isRemote ? current.editorPreset : data.editorPreset ?? 'code-server',
-      notificationsEnabled: isRemote ? current.notificationsEnabled : data.notificationsEnabled ?? true,
-      toastOnCompleteEnabled: isRemote ? current.toastOnCompleteEnabled : data.toastOnCompleteEnabled ?? true,
-      toastDuration: isRemote ? current.toastDuration : data.toastDuration ?? DEFAULT_TOAST_DURATION,
-      toastPositionDesktop: isRemote ? current.toastPositionDesktop : data.toastPositionDesktop ?? DEFAULT_TOAST_POSITION_DESKTOP,
-      toastPositionMobile: isRemote ? current.toastPositionMobile : data.toastPositionMobile ?? DEFAULT_TOAST_POSITION_MOBILE,
-      hasAuthPassword: isRemote ? current.hasAuthPassword : data.hasAuthPassword ?? false,
-      locale: isRemote ? current.locale : data.locale ?? 'en',
+      branchNameProvider: preserveLocal ? current.branchNameProvider : data.branchNameProvider === 'codex' ? 'codex' : 'claude',
+      branchNamePrompt: preserveLocal ? current.branchNamePrompt : data.branchNamePrompt ?? DEFAULT_BRANCH_NAME_PROMPT,
+      commitMessagePrompt: preserveLocal ? current.commitMessagePrompt : data.commitMessagePrompt ?? GIT_GENERATION_PROMPTS.commitMessagePrompt.defaultPrompt,
+      reviewDescriptionPrompt: preserveLocal ? current.reviewDescriptionPrompt : data.reviewDescriptionPrompt ?? GIT_GENERATION_PROMPTS.reviewDescriptionPrompt.defaultPrompt,
+      codexEnvironment: preserveLocal ? current.codexEnvironment : data.codexEnvironment ?? {},
+      claudeEnvironment: preserveLocal ? current.claudeEnvironment : data.claudeEnvironment ?? {},
+      dangerouslySkipPermissions: preserveLocal ? current.dangerouslySkipPermissions : data.dangerouslySkipPermissions ?? false,
+      claudeShowTerminal: preserveLocal ? current.claudeShowTerminal : data.claudeShowTerminal ?? true,
+      gitAskProvider: preserveLocal ? current.gitAskProvider : data.gitAskProvider === 'codex' ? 'codex' : 'claude',
+      noteSummaryProvider: preserveLocal ? current.noteSummaryProvider : data.noteSummaryProvider === 'codex' ? 'codex' : 'claude',
+      editorUrl: preserveLocal ? current.editorUrl : data.editorUrl ?? '',
+      editorPreset: preserveLocal ? current.editorPreset : data.editorPreset ?? 'code-server',
+      notificationsEnabled: preserveLocal ? current.notificationsEnabled : data.notificationsEnabled ?? true,
+      toastOnCompleteEnabled: preserveLocal ? current.toastOnCompleteEnabled : data.toastOnCompleteEnabled ?? true,
+      toastDuration: preserveLocal ? current.toastDuration : data.toastDuration ?? DEFAULT_TOAST_DURATION,
+      toastPositionDesktop: preserveLocal ? current.toastPositionDesktop : data.toastPositionDesktop ?? DEFAULT_TOAST_POSITION_DESKTOP,
+      toastPositionMobile: preserveLocal ? current.toastPositionMobile : data.toastPositionMobile ?? DEFAULT_TOAST_POSITION_MOBILE,
+      hasAuthPassword: preserveLocal ? current.hasAuthPassword : data.hasAuthPassword ?? false,
+      locale: preserveLocal ? current.locale : data.locale ?? 'en',
       customCSS: appearanceValue('customCSS', ''),
-      regionTypography: isValidRegionTypography(data.regionTypography) ? data.regionTypography : isRemote ? current.regionTypography : {},
+      regionTypography: isValidRegionTypography(data.regionTypography) ? data.regionTypography : preserveUnsetAppearance ? current.regionTypography : {},
       fontSize: appearanceValue('fontSize', 'normal'),
       lineHeight: appearanceValue('lineHeight', 'normal'),
       lineHeightCustom: appearanceValue('lineHeightCustom', DEFAULT_LINE_HEIGHT),
       terminalKeyBar: appearanceValue('terminalKeyBar', 'auto'),
-      systemResourcesEnabled: isRemote ? current.systemResourcesEnabled : data.systemResourcesEnabled ?? true,
-      networkAccess: isRemote ? current.networkAccess : data.networkAccess ?? 'all',
-      hostEnvLocked: isRemote ? current.hostEnvLocked : data.hostEnvLocked ?? get().hostEnvLocked,
-      bindHostIsLocal: isRemote ? current.bindHostIsLocal : data.bindHostIsLocal ?? get().bindHostIsLocal,
+      systemResourcesEnabled: preserveLocal ? current.systemResourcesEnabled : data.systemResourcesEnabled ?? true,
+      networkAccess: preserveLocal ? current.networkAccess : data.networkAccess ?? 'all',
+      hostEnvLocked: preserveLocal ? current.hostEnvLocked : data.hostEnvLocked ?? get().hostEnvLocked,
+      bindHostIsLocal: preserveLocal ? current.bindHostIsLocal : data.bindHostIsLocal ?? get().bindHostIsLocal,
     });
   },
 

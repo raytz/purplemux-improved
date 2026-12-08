@@ -14,6 +14,7 @@ import usePickerBatch from '@/hooks/use-picker-batch';
 import { useAgentInstallCheck } from '@/hooks/use-agent-install-check';
 import { navigateToTabOrCreate, useLayoutStore } from '@/hooks/use-layout';
 import useConfigStore from '@/hooks/use-config-store';
+import { useIsRemoteModeStable } from '@/hooks/use-remote-node-context';
 import { buildClaudeLaunchCommand } from '@/lib/providers/claude/client';
 import { fetchCodexLaunchCommand } from '@/lib/providers/codex/client';
 import type { INewTabSession } from '@/lib/new-tab-sessions';
@@ -40,6 +41,7 @@ const WorkspacePicker = ({ workspaceId, paneId, mobile, onClose, onCreateTab }: 
   const batch = usePickerBatch(workspaceId);
   const { sessions, isLoading, isValidating, hasError, refresh } = useNewTabSessions();
   const { ensureAgentInstalled, installDialogs } = useAgentInstallCheck();
+  const isRemote = useIsRemoteModeStable();
   const [query, setQuery] = useState('');
   const [agentPath, setAgentPath] = useState<string[]>([]);
   const pending = useNewTabActionStore((state) => workspaceId ? state.pending[workspaceId] : undefined);
@@ -53,7 +55,7 @@ const WorkspacePicker = ({ workspaceId, paneId, mobile, onClose, onCreateTab }: 
     { type: 'claude-code' as const, label: 'Claude', icon: ClaudeCodeIcon, title: t('claudeNewConversation') },
     { type: 'codex-cli' as const, label: 'Codex', icon: OpenAIIcon, title: t('codexNewConversation') },
     { type: 'terminal' as const, label: 'Terminal', icon: Terminal, title: 'Terminal' },
-    ...(!mobile ? [{ type: 'web-browser' as const, label: 'Web Browser', icon: Globe, title: 'Web Browser' }] : []),
+    ...(!mobile && !isRemote ? [{ type: 'web-browser' as const, label: 'Web Browser', icon: Globe, title: 'Web Browser' }] : []),
   ];
   const search = query.trim().toLocaleLowerCase();
   const available = sessions.filter(session => !batch.removed.has(session.key));
@@ -152,7 +154,7 @@ const WorkspacePicker = ({ workspaceId, paneId, mobile, onClose, onCreateTab }: 
       event.preventDefault();
       items[(current + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
     }}>
-      {!batch.managing && <div className={`grid gap-2 border-b p-3 ${mobile ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-4'}`}>
+      {!batch.managing && <div className={`grid gap-2 border-b p-3 ${mobile || isRemote ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-4'}`}>
         {applications.map(({ type, label, icon: Icon, title }) => (
           <Button key={type} data-picker-item variant="outline" title={title} aria-label={title}
             className="h-auto min-w-0 flex-col gap-1.5 px-1 py-3 text-xs" disabled={!!pending}

@@ -231,6 +231,23 @@ PR #109 上 2026-12-08 的复审提出 5 项 important 与 9 项 nit，全部核
 
 过程中的返工：第一次把“字段存在”写成 `key in data`，投影载荷缺省的外观字段会把当前值清空成默认值；改为 `!== undefined` 判定后，缺省保持当前值、显式 null 清空。
 
+## 全量深度审查修复（2026-12-08）
+
+对 PR #109 全部 127 个改动文件逐一审核，发现并修复以下问题：
+
+| 问题 | 修复 |
+| --- | --- |
+| 远程 SSR 首屏 `initialConfig` 带 `remote: true` 导致首次 `hydrate()` 丢弃 A 的全部本机字段（含 `locale`、`hasAuthPassword`、通知设置等），且 B 缺省的外观字段会继承 A 的主题/CSS 或将 A 的 `updatedAt` 写入远程时间戳守卫 | `remote-node-page.ts` 先用 `stripRemoteConfigFields` 剥离 A 的外观字段与 `updatedAt`，合并 B 外观并加 `localBase: true`；`use-config-store.ts` 对 `remote && localBase` 完整水合 A 本机字段并仅按 B 时钟建立远程基线，运行期仅 `remote: true` 仍保持隔离 |
+| 双斜杠（`/api//nodes/local-token`、`/api//codex/launch-args`）、尾斜杠（`/api/config/`、`/api/keybindings/`）及编码路径穿越（`%2e%2e`、`%2f`）可绕过本机专属隔离或 `/api/config` 投影 | `remote-node-protocol.ts` 新增 `canonicalizeApiPath` 并接入 `isLocalOnlyApiPath`/`isRemoteProxyPath`/`isRemoteProxyWsPath` 与 `proxyRemoteHttp`/`proxyRemoteWebSocket`；`server.ts` 安全解析异常 `req.url` |
+| 次要页面加载窗口内另一标签切换节点会导致 `GET /api/nodes/active` 与广播同时看到新值而不重载；休眠标签错过广播后焦点复检也不会重载；`/login` 未登录仍每 30 秒轮询 `/api/nodes/active` | `_app.tsx` 区分未认证页面（`undefined`）与已认证页面（`string \| null`）；`useRemoteNodeSync` 绑定页面 `ssrNodeId`，广播或查询返回不一致立即重载，未认证页面跳过轮询 |
+| 桌面顶栏（`ContentHeader`）完全缺少 `RemoteNodeBadge` 与“返回本机”按钮（此前仅挂在移动端 `AppHeader`） | `RemoteNodeBadge` 支持 `showBackButton`、离线文字状态与防连点，接入桌面 `ContentHeader` |
+| 概览缓存（6 秒）在新增/编辑/删除/测试节点后从不失效，且设置页操作后不刷新 SWR | `remote-node-overview.ts` 导出 `invalidateRemoteNodeOverview`（防止旧 in-flight 回填），接入节点写接口与测试接口；设置页调用 SWR `mutate('/api/nodes/overview')` |
+| HTTP 代理：`401` 仍缓冲响应体；>64 KiB 非认证 `403` 被截断并与原 `Content-Length` 冲突；响应侧未剥离 `Connection` 命名头与 `proxy-*`；`ETIMEDOUT` 被误判为 `NODE_UNREACHABLE`；HTTPS 未等 `secureConnect` 即放宽超时；复用 socket 未清理超时定时器；客户端上传流错误未销毁上游 | 逐项修复：`401` 立即排空返回；>64 KiB `403` 自动转流式透传；响应头对称剥离；识别 `ETIMEDOUT`；HTTPS 监听 `secureConnect`；`close` 时 `socket.setTimeout(0)`；`req.on('error')` 销毁 `proxyReq` |
+| WebSocket 代理：所有 WS 路径均对文本帧做 `JSON.parse` 投影；客户端在握手完成前断开时对 `CONNECTING` 状态调用 `close()` 触发错误并可能泄漏 `pingTimer`；B 的正常 `1000` 关闭被强行注入 `'node-closed'`；`unexpected-response` 后未主动终止上游 | 仅 `/api/sync` 投影；`client.on('close')` 置 `closed = true` 并对未建立上游调用 `terminate()`；`remote.on('open')` 首行检查 `closed`；仅 `4001` 关闭回退 `'node-closed'`；发送加错误回调 |
+| `remote-nodes.ts` 在 `rename` 之后才 `chmod(0o600)`；损坏备份未 `chmod(0o600)`；`PATCH` 传入非字符串 `token` 被静默忽略；注册表不可读时写接口抛出未捕获 500 | `rename` 前先 `chmod(tmp, 0o600)`，备份同设 `0600`；非字符串 `token` 抛 `NODE_INVALID_TOKEN`；新增 `RemoteNodeStorageError` 在节点写接口映射 `503` |
+| `remote-node-client.ts` 对历史非法 header token 误报 `NODE_UNREACHABLE`、403 `Content-Type` 大小写敏感、首屏并发请求首个失败不中止其余请求 | 请求前校验 `normalizeNodeToken` 映射 `NODE_BAD_RESPONSE`；`toLowerCase()` 匹配 `text/plain`；共享 `AbortController` 在首个失败时中止兄弟请求 |
+| 远程模式下 `NewTabPicker` 仍显示 Web Browser 面板、`SystemTab` 仍显示本机开机启动项、主题保存失败不提示也不回滚、多处组件用 `useIsRemoteMode()` 首帧闪现、侧边栏活动节点展开箭头无响应且缺滚动与离线文案、设置弹窗不支持回车提交、次要页面未清理已删除节点的失效 Cookie、`docs/DATA-DIR.md` 混入中文 | 全部修正：隐藏远程 Web Browser 与开机启动项；`saveAppTheme`/`use-terminal-theme` 失败提示并回滚；统一 `useIsRemoteModeStable`/`useActiveNodeIdStable`；修复 `SidebarNodes` 展开/滚动/离线文案/不兼容禁用；弹窗改 `<form>` 并校验 name/token；`requireAuth` 清理已确认失效的 Cookie；修正 `docs/DATA-DIR.md` |
+
 ## 未完成项
 
 - 浏览器 UI 验收（侧边栏聚合与跳转、多标签一致性、本机能力隐藏、xterm 终端交互与重连）尚未执行；双实例 API/SSR/WS 实机验收已于 2026-12-06 完成（dev-computer 作为 B）。

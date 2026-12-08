@@ -33,8 +33,8 @@ export const useNodesOverview = () =>
     shouldRetryOnError: false,
   });
 
-export const useActiveNodeQuery = () =>
-  useSWR<IActiveNodeResponse>('/api/nodes/active', fetcher, {
+export const useActiveNodeQuery = (enabled = true) =>
+  useSWR<IActiveNodeResponse>(enabled ? '/api/nodes/active' : null, fetcher, {
     refreshInterval: 30000,
     revalidateOnFocus: true,
     dedupingInterval: 5000,
@@ -114,40 +114,35 @@ export const selectRemoteNode = async (
   }
 };
 
-// Broadcasts received while the active-node query is still in flight cannot be
-// compared against the store (it still reports null); defer the decision until
-// the query resolves, otherwise a tab loading node B would swallow a "back to
-// local" broadcast and keep rendering — and writing to — node B's data.
-let pendingBroadcastNodeId: string | null | undefined;
-
-export const useRemoteNodeSync = () => {
+export const useRemoteNodeSync = (ssrNodeId?: string | null) => {
+  const enabled = ssrNodeId !== undefined;
   const setActiveNode = useRemoteNodeStore((s) => s.setActiveNode);
-  const { data } = useActiveNodeQuery();
+  const { data } = useActiveNodeQuery(enabled);
 
   useEffect(() => {
-    if (!data) return;
-    setActiveNode(data.nodeId, data.node);
-    if (pendingBroadcastNodeId !== undefined) {
-      const deferred = pendingBroadcastNodeId;
-      pendingBroadcastNodeId = undefined;
-      if (deferred !== data.nodeId) window.location.reload();
+    if (!enabled || !data) return;
+    // This page's SSR data, stores and WebSockets belong to `ssrNodeId`. If
+    // another tab switched or deleted the active node — even before this query
+    // resolved or while the tab was suspended — reload immediately so the tab
+    // cannot mix data across nodes.
+    if (data.nodeId !== ssrNodeId) {
+      window.location.reload();
+      return;
     }
-  }, [data, setActiveNode]);
+    setActiveNode(data.nodeId, data.node);
+  }, [enabled, data, ssrNodeId, setActiveNode]);
 
   useEffect(() => {
-    if (typeof BroadcastChannel === 'undefined') return;
+    if (!enabled || typeof BroadcastChannel === 'undefined') return;
     const channel = new BroadcastChannel(NODE_CHANNEL);
     channel.onmessage = (event: MessageEvent<{ nodeId?: string | null }>) => {
       const nextNodeId = event.data?.nodeId ?? null;
-      if (!useRemoteNodeStore.getState().loaded) {
-        pendingBroadcastNodeId = nextNodeId;
-        return;
+      if (nextNodeId !== ssrNodeId) {
+        window.location.reload();
       }
-      if (nextNodeId === useRemoteNodeStore.getState().activeNodeId) return;
-      window.location.reload();
     };
     return () => channel.close();
-  }, []);
+  }, [enabled, ssrNodeId]);
 };
 
 export const reportRemoteNodeError = (error: unknown) => {

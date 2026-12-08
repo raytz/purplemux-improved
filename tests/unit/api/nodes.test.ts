@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   getRemoteNode: vi.fn(),
   fetchPeerInfo: vi.fn(),
   setNodeCookie: vi.fn(),
+  invalidateRemoteNodeOverview: vi.fn(),
 }));
 
 vi.mock('@/lib/remote-nodes', async () => {
@@ -43,7 +44,13 @@ vi.mock('@/lib/remote-node-cookie', async () => {
   return { ...actual, setNodeCookie: mocks.setNodeCookie };
 });
 
+vi.mock('@/lib/remote-node-overview', () => ({
+  invalidateRemoteNodeOverview: mocks.invalidateRemoteNodeOverview,
+}));
+
 vi.mock('@/lib/auth', () => ({ isSecureRequest: () => false }));
+
+import { RemoteNodeStorageError } from '@/lib/remote-nodes';
 
 import { RemoteNodeClientError } from '@/lib/remote-node-client';
 import listHandler from '@/pages/api/nodes/index';
@@ -214,5 +221,27 @@ describe('node api', () => {
     expect(response.status).toBe(200);
     expect(mocks.fetchPeerInfo).not.toHaveBeenCalled();
     expect(mocks.setNodeCookie).toHaveBeenCalledWith(expect.anything(), null, false);
+  });
+
+  it('returns 503 when the node registry is unreadable on writes and invalidates overview on mutations', async () => {
+    mocks.createRemoteNode.mockRejectedValueOnce(new RemoteNodeStorageError('unreadable'));
+    const createRes = await fetch(`${origin}/api/nodes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Home', baseUrl: 'http://10.0.0.2:8022', token: 'tok' }),
+    });
+    expect(createRes.status).toBe(503);
+
+    mocks.deleteRemoteNode.mockRejectedValueOnce(new RemoteNodeStorageError('unreadable'));
+    const deleteRes = await fetch(`${origin}/api/nodes/node_abcdefgh1234`, { method: 'DELETE' });
+    expect(deleteRes.status).toBe(503);
+
+    const patchRes = await fetch(`${origin}/api/nodes/node_abcdefgh1234`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Renamed' }),
+    });
+    expect(patchRes.status).toBe(200);
+    expect(mocks.invalidateRemoteNodeOverview).toHaveBeenCalledWith('node_abcdefgh1234');
   });
 });

@@ -25,8 +25,8 @@
 - `baseUrl`：规范化为 origin，无尾斜杠、无子路径、无查询串/片段；IPv6 字面量保留 URL 的方括号形式，代理请求时去掉方括号再交给 `http.request`。
 - `token`：去除首尾空白；1–512 字符；禁止控制字符与非法 HTTP header 字节，合法字符为 TAB、`\x20`–`\x7e`、`\x80`–`\xff`。
 - 节点数上限 32。
-- 读取失败或文件损坏时按空列表处理并记录告警，不覆盖原文件；成功写入前先写临时文件再 `rename`。
-- 非 `ENOENT` 的读取失败不写入进程缓存，后续读取会重试；在文件恢复可读之前拒绝执行写入，避免用空列表覆盖已有节点与 token。
+- 读取失败或文件损坏时按空列表处理并记录告警，不覆盖原文件；损坏备份同样设置 `0600` 权限；成功写入前先写临时文件并设置 `0600`，再 `rename` 原子替换。
+- 非 `ENOENT` 的读取失败不写入进程缓存，后续读取会重试；在文件恢复可读之前拒绝执行写入并返回 `503`，避免用空列表覆盖已有节点与 token。
 - 读取与写入并发时，读取只在缓存仍是其开始读取时的对象时才发布结果，避免旧快照覆盖写入后的新缓存；写入在锁内完成并发布新快照。
 - 读取失败时无法确认节点是否存在：调用方（首页 SSR、`/api/nodes/active`）保留 `pmux-node` Cookie、按本机渲染；仅当文件可读且确实找不到节点时才清理 Cookie。
 - 全局锁与缓存使用 `globalThis.__ptRemoteNodesLock` / `__ptRemoteNodes`，确保自定义服务器与 Next API 路由共享同一份状态（见 `CLAUDE.md` 第 18 条）。
@@ -101,7 +101,7 @@ interface INodesOverview {
 
 - `local` 直接读本机工作区与 `StatusManager`，不发起 HTTP。
 - 远程节点并行请求 `GET {baseUrl}/api/nodes/self-overview`，单节点超时 1500ms，失败不影响其他节点。
-- 服务端缓存远程概览 6 秒（不低于客户端 5 秒轮询间隔），成功与失败结果都进入缓存；同一节点的并发请求共享一次上游调用，不重复发起。
+- 服务端缓存远程概览 6 秒（不低于客户端 5 秒轮询间隔），成功与失败结果都进入缓存；同一节点的并发请求共享一次上游调用，不重复发起；节点新增、编辑、删除、测试连接时立即失效对应缓存。
 - 客户端页面可见时每 5 秒刷新，隐藏时每 15 秒；失败保留节点但标记离线。
 
 ## 对等节点接口（B 提供）
@@ -122,9 +122,9 @@ interface INodesOverview {
 
 远程首屏配置投影：
 
-- 以 A 的本机公开配置为底（`toPublicConfig`，不含 `authPassword` / `authSecret`），再覆盖 B 的外观字段：`appTheme`、`terminalTheme`、`customCSS`、`regionTypography`、`fontSize`、`lineHeight`、`lineHeightCustom`、`terminalKeyBar`。
+- 以 A 的本机公开配置（剥离外观字段与 `updatedAt`）为底（`toPublicConfig`，不含 `authPassword` / `authSecret`），再覆盖 B 的外观字段：`appTheme`、`terminalTheme`、`customCSS`、`regionTypography`、`fontSize`、`lineHeight`、`lineHeightCustom`、`terminalKeyBar`，使 B 未设置的外观字段使用默认值而不继承 A 的自定义外观，也不把 A 的时钟写入远程时间戳守卫。
 - `locale`、`hasAuthPassword`、通知开关、编辑器、Agent 环境变量等保持 A 的本机值；B 的 `claudeEnvironment` / `codexEnvironment` 不得进入 A 的浏览器。
-- 运行期代理的 `/api/config` 响应与 `/api/sync` 中的 `config` 消息同样只返回上述外观字段，并带 `remote: true` 标记；客户端 hydrate 对带该标记的配置只应用外观字段，不能因同步消息覆盖 A 的本机配置；带标记的载荷不参与本机时间戳守卫（B 的时钟与 A 独立，不能按 `updatedAt` 排序丢弃）。
+- 运行期代理的 `/api/config` 响应与 `/api/sync` 中的 `config` 消息同样只返回上述外观字段，并带 `remote: true` 标记（仅 `/api/sync` WebSocket 帧参与投影）；客户端 hydrate 对仅带 `remote: true` 的运行期配置只应用外观字段，不能因同步消息覆盖 A 的本机配置；SSR 首屏配置同时带 `remote: true` 与 `localBase: true`，用于完整水合 A 的本机字段并应用 B 的外观与时间戳基线。带 `remote: true` 标记的载荷不参与本机时间戳守卫（B 的时钟与 A 独立，不能按 `updatedAt` 排序丢弃）。
 - 次要 SSR 页面（统计、报表、webview、工具检查等）没有各自的处理器提供远程配置时，`requireAuth` 的兜底逻辑同样检测 `pmux-node` Cookie 并套用“本机配置为底 + B 外观覆盖”的投影，避免硬刷新次要页面时外观回退到 A。该外观请求超时 1.5 秒，离线节点不得拖住页面导航。
 - SSR 下发的远程配置带 `remote: true` 标记，hydrate 在活动节点查询返回前就按远程处理，且不把节点时钟写入本机时间戳基线。
 - `requireAuth` 给不自带 `remoteNode` 的页面下发 `activeRemoteNodeId`（`pmux-node` Cookie 为 HttpOnly，客户端读不到），首帧的本机专属 UI 隐藏以此为准。
@@ -180,11 +180,11 @@ const LOCAL_ONLY_PREFIXES = [
 
 - 目标：`{baseUrl}/api/...`，保留查询串。目标由节点 `baseUrl` 与请求的 pathname/查询串拼接；绝对形式请求行只取路径，不得覆盖目标主机。
 - 方法、请求体原样转发，流式传输，不在代理层整体缓冲。
-- 规范化请求路径并确认仍以 `/api/` 开头；拒绝路径穿越。
-- 响应流使用带错误回调的管道转发；B 中途断开时销毁浏览器侧响应并记录告警，不让流错误成为未捕获异常。
-- 删除：`host`、`cookie`、`x-pmux-token`、`connection`、`upgrade`、`keep-alive`、`transfer-encoding`、`te`、`trailer`、`proxy-*`；`Connection` 头中点名的头部（如 `Connection: keep-alive, X-Trace` 中的 `X-Trace`）同样按逐跳头移除。
+- 规范化请求路径（折叠重复斜杠、去尾斜杠、拒绝编码分隔符与点段）并确认仍满足可代理规则（`isRemoteProxyPath`），拒绝路径穿越与通过双斜杠/尾斜杠绕过本机专属隔离或 `/api/config` 投影。
+- 响应流使用带错误回调的管道转发；B 中途断开时销毁浏览器侧响应并记录告警，不让流错误成为未捕获异常；客户端上传流异常时同步销毁上游请求。
+- 删除：`host`、`cookie`、`x-pmux-token`、`connection`、`upgrade`、`keep-alive`、`transfer-encoding`、`te`、`trailer`、`proxy-*`；`Connection` 头中点名的头部（如 `Connection: keep-alive, X-Trace` 中的 `X-Trace`）同样按逐跳头移除（请求与响应双向一致）。
 - 设置：`x-pmux-token: <node.token>`；保留 `accept`、`content-type`、`content-length`、`range`、`if-none-match`、`if-modified-since`、`x-pmux-session`。
-- 连接超时 5 秒；响应阶段空闲超时 600 秒（统计日报、LLM 摘要等端点在完成前不输出字节，本机模式没有响应上限，过短的空闲超时会让远程模式独有地失败）；上传不受整体限制，但连接建立仍受 5 秒限制。
+- 连接超时 5 秒（HTTPS 等到 TLS `secureConnect` 完成后再切换至响应空闲超时，包含 `ETIMEDOUT` 均映射为 `NODE_TIMEOUT`）；响应阶段空闲超时 600 秒（统计日报、LLM 摘要等端点在完成前不输出字节，本机模式没有响应上限，过短的空闲超时会让远程模式独有地失败），请求结束后清理复用 socket 定时器；上传不受整体限制，但连接建立仍受 5 秒限制。
 
 响应：
 

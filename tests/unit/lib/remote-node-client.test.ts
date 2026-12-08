@@ -190,6 +190,14 @@ describe('remote node client', () => {
     await expect(fetchPeerInitialData(node)).rejects.toMatchObject({ code: 'NODE_BAD_RESPONSE' });
   });
 
+  it('rejects an invalid stored header token before calling fetch', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(fetchPeerInfo({ ...node, token: 'bad\ntoken' }))
+      .rejects.toMatchObject({ code: 'NODE_BAD_RESPONSE' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('rejects a non-object peer config', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(200, [1, 2])));
     await expect(fetchPeerConfig(node)).rejects.toMatchObject({ code: 'NODE_BAD_RESPONSE' });

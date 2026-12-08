@@ -69,14 +69,22 @@ const rejectUnauthorized = (res: ServerResponse) => {
   res.end(JSON.stringify({ error: 'Unauthorized', code: 'UNAUTHORIZED' }));
 };
 
+const parseRequestPathname = (rawUrl: string | undefined, port: number): string | null => {
+  if (!rawUrl) return null;
+  try {
+    return stripBase(new URL(rawUrl, `http://localhost:${port}`).pathname);
+  } catch {
+    return null;
+  }
+};
+
 const tryRemoteHttpProxy = async (
   req: IncomingMessage,
   res: ServerResponse,
   port: number,
 ): Promise<boolean> => {
-  if (!req.url) return false;
-  const pathname = stripBase(new URL(req.url, `http://localhost:${port}`).pathname);
-  if (!isRemoteProxyPath(pathname)) return false;
+  const pathname = parseRequestPathname(req.url, port);
+  if (!pathname || !isRemoteProxyPath(pathname)) return false;
   const node = await resolveRemoteNode(req);
   if (!node) return false;
   if (!(await verifyRequestAuth(req))) {

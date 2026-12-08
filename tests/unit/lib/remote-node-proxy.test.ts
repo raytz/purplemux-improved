@@ -250,6 +250,38 @@ describe('remote http proxy', () => {
     await expect(response.text()).rejects.toThrow();
   });
 
+  it('projects config even with trailing or duplicate slashes and rejects local-only paths', async () => {
+    upstreamBody = {
+      appTheme: 'dark',
+      codexEnvironment: { ANTHROPIC_AUTH_TOKEN: 'remote-secret' },
+    };
+    const trailing = await fetch(gatewayUrl('/api/config/'));
+    expect(trailing.status).toBe(200);
+    expect(await trailing.json()).toEqual({ appTheme: 'dark', remote: true });
+    expect(recorded[0].url).toBe('/api/config');
+
+    const localBypass = await fetch(gatewayUrl('/api//codex/launch-args'));
+    expect(localBypass.status).toBe(502);
+    expect((await localBypass.json()).code).toBe('NODE_BAD_RESPONSE');
+    expect(recorded).toHaveLength(1);
+  });
+
+  it('drops connection-named hop-by-hop headers on upstream responses', async () => {
+    upstreamHeaders = { connection: 'keep-alive, X-Upstream-Internal', 'x-upstream-internal': 'leak' };
+    const response = await fetch(gatewayUrl('/api/workspace'));
+    expect(response.status).toBe(200);
+    expect(response.headers.get('x-upstream-internal')).toBeNull();
+  });
+
+  it('streams large non-auth 403 responses without truncating them', async () => {
+    upstreamStatus = 403;
+    const largePayload = { error: 'path-denied', detail: 'x'.repeat(80 * 1024) };
+    upstreamBody = largePayload;
+    const response = await fetch(gatewayUrl('/api/timeline/entries'));
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual(largePayload);
+  });
+
   it('reports an unreachable node when the upstream is closed', async () => {
     const closedPort = upstreamPort;
     upstreamPort = 1;

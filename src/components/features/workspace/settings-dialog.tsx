@@ -64,7 +64,8 @@ import BrowserStorageSettings from '@/components/features/settings/browser-stora
 import AgentProcessSettings from '@/components/features/settings/agent-process-settings';
 import { LinuxStartupSettings } from '@/components/features/settings/linux-startup-settings';
 import RemoteNodesSettings from '@/components/features/settings/remote-nodes-settings';
-import { useIsRemoteMode } from '@/hooks/use-remote-node-store';
+import { useIsRemoteModeStable } from '@/hooks/use-remote-node-context';
+import { t as translate } from '@/lib/i18n';
 
 type TSettingsTab = 'general' | 'appearance' | 'terminal' | 'notification' | 'editor' | 'claude' | 'processes' | 'auth' | 'tailscale' | 'quick-prompts' | 'sidebar-items' | 'system' | 'remote-nodes';
 
@@ -118,7 +119,16 @@ const saveAppTheme = (value: string) => {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ appTheme: value }),
-  }).catch(() => {});
+  })
+    .then(async (response) => {
+      if (response.ok) return;
+      const data = await response.json().catch(() => null);
+      throw new Error((data as { error?: string } | null)?.error ?? `HTTP ${response.status}`);
+    })
+    .catch(() => {
+      toast.error(translate('settings', 'saveFailed'));
+      void useConfigStore.getState().syncConfig();
+    });
   if ((window as unknown as Record<string, unknown>).electronAPI) {
     (window as unknown as { electronAPI: { setNativeTheme: (t: string) => void } }).electronAPI.setNativeTheme(value);
   }
@@ -1110,7 +1120,7 @@ const SystemTab = () => {
   const setNetworkAccess = useConfigStore((s) => s.setNetworkAccess);
   const hostEnvLocked = useConfigStore((s) => s.hostEnvLocked);
   const bindHostIsLocal = useConfigStore((s) => s.bindHostIsLocal);
-  const isRemote = useIsRemoteMode();
+  const isRemote = useIsRemoteModeStable();
   const [isCleaningUploads, setIsCleaningUploads] = useState(false);
   const [startupStatus, setStartupStatus] = useState<IServerLaunchAgentStatus | null>(null);
   const [startupBusy, setStartupBusy] = useState(false);
@@ -1253,9 +1263,9 @@ const SystemTab = () => {
       </div>
       )}
 
-      <LinuxStartupSettings />
+      {!isRemote && <LinuxStartupSettings />}
 
-      {isMacElectron && (
+      {!isRemote && isMacElectron && (
         <div className="flex items-center justify-between gap-3">
           <div className="space-y-0.5">
             <Label htmlFor="server-startup" className="text-sm font-medium">
@@ -1366,7 +1376,7 @@ const SettingsDialog = ({ open, onOpenChange }: ISettingsDialogProps) => {
   const t = useTranslations('settings');
   const tc = useTranslations('common');
   const [requestedTab, setActiveTab] = useState<TSettingsTab>('general');
-  const isRemote = useIsRemoteMode();
+  const isRemote = useIsRemoteModeStable();
 
   const visibleItems = settingsItems.filter(
     (item) => (!item.electronOnly || isElectron) && !(isRemote && LOCAL_ONLY_TABS.includes(item.id)),

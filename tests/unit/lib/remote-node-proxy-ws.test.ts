@@ -109,6 +109,27 @@ describe('remote websocket proxy', () => {
     client.close();
   });
 
+  it('does not rewrite config-shaped text frames on non-sync websockets', async () => {
+    const client = await connect('/api/terminal?session=s1&config=1');
+    const message = await new Promise<string>((resolve) => client.once('message', (data) => resolve(data.toString())));
+    expect(JSON.parse(message)).toEqual({
+      type: 'config',
+      config: { appTheme: 'dark', codexEnvironment: { ANTHROPIC_AUTH_TOKEN: 'remote-secret' } },
+    });
+    client.close();
+  });
+
+  it('forwards clean upstream close code and empty reason without injecting node-closed', async () => {
+    const client = await connect();
+    const upstreamSocket = await waitForUpstream();
+    const closed = new Promise<{ code: number; reason: string }>((resolve) => {
+      client.once('close', (code, reason) => resolve({ code, reason: reason.toString() }));
+    });
+
+    upstreamSocket.close(1000);
+    expect(await closed).toEqual({ code: 1000, reason: '' });
+  });
+
   it('closes the browser socket when the upstream rejects the token', async () => {
     rejectUpgrade = true;
     const client = await connect();

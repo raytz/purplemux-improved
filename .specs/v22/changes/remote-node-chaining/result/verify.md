@@ -279,3 +279,31 @@ PR #109 上 2026-12-08 的复审提出 5 项 important 与 9 项 nit，全部核
 | `pnpm lint` | 通过；仅 Browserslist 数据过期提示 |
 | `pnpm vitest run`（全量，合并后） | 通过：`Test Files 279 passed | 1 skipped (280)`，`Tests 2845 passed | 15 skipped (2860)`，退出码 0 |
 | CI（PR #109，`111dab9b`） | 通过：`check` 2m0s，PR 状态 `CLEAN` / `SUCCESS` |
+
+## 第八轮全量深度审查修复复验（2026-12-08）
+
+对 PR #109 全部 127 个改动文件逐一审核并直接修复（详情见 [build.md](./build.md)）。
+
+| 检查 | 结果 |
+| --- | --- |
+| `pnpm tsc --noEmit` | 通过，退出码 0，无输出 |
+| `pnpm exec eslint <全部 37 个改动源码与测试文件>` | 通过，退出码 0，0 error / 0 warning（仅 Browserslist 数据过期提示） |
+| `pnpm exec vitest run`（远程节点、配置水合、布局加载共 16 个测试文件） | 通过：`Test Files 16 passed (16)`，`Tests 123 passed (123)` |
+| `pnpm exec vitest run`（移动端受影响 2 个测试文件） | 通过：`Test Files 2 passed (2)`，`Tests 27 passed (27)` |
+| `pnpm build` | 通过：Next.js 生产构建（24/24 页面）、post-build 与 `tsup` 打包 `dist/server.js`（1.57 MB）全部成功 |
+| `git ls-files --error-unmatch`（规格与证据文件） | 通过，全部已由 Git 跟踪 |
+
+本轮新增的自动化覆盖：
+
+| 行为 | 测试 |
+| --- | --- |
+| 双斜杠、尾斜杠与编码路径穿越（`%2e%2e`、`%2f`）不绕过本机专属隔离与 `/api/config` 投影 | `remote-node-protocol.test.ts`、`remote-node-proxy.test.ts` |
+| 上游响应的 `Connection` 命名头剥离与 >64 KiB 非认证 `403` 流式透传（不截断） | `remote-node-proxy.test.ts` |
+| 非 `/api/sync` WebSocket 帧不做 config 改写；正常 `1000` 关闭不注入 `node-closed` | `remote-node-proxy-ws.test.ts` |
+| 远程 SSR 首屏（`remote: true, localBase: true`）完整水合 A 本机配置（`zh-CN`、`hasAuthPassword`、通知设置）、不泄露 A 自定义 CSS 且不以 A 时钟阻断 B 后续同步 | `remote-node-page.test.ts` |
+| `invalidateRemoteNodeOverview` 清理缓存并阻止旧 in-flight 回填 | `remote-node-overview.test.ts` |
+| `chmod(0o600)` 先于 `rename` 执行；`PATCH` 非字符串 token 报 `NODE_INVALID_TOKEN`；注册表不可读写接口返回 `503` | `remote-nodes.test.ts`、`nodes.test.ts` |
+| 历史非法 header token 在发起 `fetch` 前即映射 `NODE_BAD_RESPONSE` | `remote-node-client.test.ts` |
+| 次要页面清理已确认失效的 `pmux-node` Cookie，注册表不可读时保留 Cookie | `require-auth-config.test.ts` |
+
+未执行：本轮未重新运行双实例实机验收与浏览器手工验收；其余项均为自动化测试与生产构建通过。

@@ -7,7 +7,7 @@ import useIsMobileDevice from '@/hooks/use-is-mobile-device';
 import { parseEditorFileLink } from '@/lib/editor-url';
 import { openEditorTarget } from '@/lib/open-editor';
 import { buildSessionFilePreviewUrl } from '@/lib/session-file-url';
-import { useIsRemoteMode } from '@/hooks/use-remote-node-store';
+import { useIsRemoteModeStable } from '@/hooks/use-remote-node-context';
 
 export const EditorCwdContext = createContext<string | undefined>(undefined);
 
@@ -21,7 +21,7 @@ const EditorFileLink = ({ href, children, node: _node, ...props }: AnchorHTMLAtt
   const target = useEditorFile(file);
   const isMobile = useIsMobile();
   const isMobileDevice = useIsMobileDevice();
-  const isRemote = useIsRemoteMode();
+  const isRemote = useIsRemoteModeStable();
   if (file && (isMobile || isMobileDevice || isRemote || !target)) {
     return <a {...props} href={buildSessionFilePreviewUrl(file, router.asPath)} target="_self">{children}</a>;
   }

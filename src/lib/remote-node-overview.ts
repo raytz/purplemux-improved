@@ -32,6 +32,16 @@ const inflight = (): Map<string, Promise<INodeSummary>> => {
   return g.__ptRemoteOverviewInflight;
 };
 
+export const invalidateRemoteNodeOverview = (nodeId?: string): void => {
+  if (nodeId) {
+    cache().delete(nodeId);
+    inflight().delete(nodeId);
+    return;
+  }
+  cache().clear();
+  inflight().clear();
+};
+
 export const getLocalNodeSummary = async (): Promise<INodeSummary> => {
   const { workspaces, groups } = await getWorkspaces();
   const tabs = getStatusManager().getAllForClient();
@@ -67,10 +77,11 @@ export const getRemoteNodeSummary = async (node: IRemoteNode): Promise<INodeSumm
   const running = pending.get(node.id);
   if (running) return running;
 
+  const entry: { promise?: Promise<INodeSummary> } = {};
   const promise = (async (): Promise<INodeSummary> => {
     try {
       const summary = await fetchPeerOverview(node);
-      cache().set(node.id, { at: Date.now(), summary });
+      if (pending.get(node.id) === entry.promise) cache().set(node.id, { at: Date.now(), summary });
       return summary;
     } catch (error) {
       const code = error instanceof Error && 'code' in error && typeof error.code === 'string'
@@ -92,12 +103,13 @@ export const getRemoteNodeSummary = async (node: IRemoteNode): Promise<INodeSumm
         counts: { busy: 0, waiting: 0 },
         error: normalized,
       };
-      cache().set(node.id, { at: Date.now(), summary });
+      if (pending.get(node.id) === entry.promise) cache().set(node.id, { at: Date.now(), summary });
       return summary;
     } finally {
-      pending.delete(node.id);
+      if (pending.get(node.id) === entry.promise) pending.delete(node.id);
     }
   })();
+  entry.promise = promise;
   pending.set(node.id, promise);
   return promise;
 };

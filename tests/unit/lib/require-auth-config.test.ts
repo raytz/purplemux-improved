@@ -21,8 +21,8 @@ vi.mock('@/lib/remote-nodes', () => ({ lookupRemoteNode: mocks.lookupRemoteNode 
 vi.mock('@/lib/remote-node-page', () => ({ buildRemoteSecondaryConfig: mocks.buildRemoteSecondaryConfig }));
 vi.mock('@/components/layout/page-shell', () => ({ getPageShellWithTitlebarLayout: vi.fn() }));
 
-const context = (url = '/stats', cookies: Record<string, string> = { session: 'valid' }) =>
-  ({ req: { cookies, headers: {} }, resolvedUrl: url }) as unknown as GetServerSidePropsContext;
+const context = (url = '/stats', cookies: Record<string, string> = { session: 'valid' }, setHeader = vi.fn()) =>
+  ({ req: { cookies, headers: {} }, res: { setHeader }, resolvedUrl: url }) as unknown as GetServerSidePropsContext;
 const saved = { updatedAt: '2026-10-21T00:00:00Z', systemResourcesEnabled: false, locale: 'zh-CN', authSecret: 'secret', authPassword: 'hash' };
 beforeEach(() => {
   vi.clearAllMocks();
@@ -80,10 +80,20 @@ describe('authenticated page configuration', () => {
     expect(result).toMatchObject({ props: { initialConfig: { appTheme: 'remote-theme', locale: 'en' }, activeRemoteNodeId: 'node_abcdefgh1234' } });
     expect(mocks.getConfig).not.toHaveBeenCalled();
   });
-  it('uses the local config when the node cookie points at an unknown node', async () => {
-    const result = await requireAuth(context('/stats', { session: 'valid', 'pmux-node': 'node_missing00000' }));
+  it('uses the local config and clears the stale cookie when the node cookie points at an unknown node', async () => {
+    mocks.lookupRemoteNode.mockResolvedValue({ node: null, readable: true });
+    const setHeader = vi.fn();
+    const result = await requireAuth(context('/stats', { session: 'valid', 'pmux-node': 'node_missing00000' }, setHeader));
 
     expect(mocks.buildRemoteSecondaryConfig).not.toHaveBeenCalled();
     expect(result).toMatchObject({ props: { initialConfig: { locale: 'zh-CN', systemResourcesEnabled: false } } });
+    expect(setHeader).toHaveBeenCalledWith('Set-Cookie', expect.stringContaining('pmux-node=;'));
+  });
+  it('preserves the node cookie on secondary pages when the registry is temporarily unreadable', async () => {
+    mocks.lookupRemoteNode.mockResolvedValue({ node: null, readable: false });
+    const setHeader = vi.fn();
+    await requireAuth(context('/stats', { session: 'valid', 'pmux-node': 'node_abcdefgh1234' }, setHeader));
+
+    expect(setHeader).not.toHaveBeenCalled();
   });
 });

@@ -66,7 +66,8 @@ describe('remote node registry', () => {
     const [, content, options] = mocks.writeFile.mock.calls[0];
     expect(options).toMatchObject({ mode: 0o600 });
     expect(content).toContain('"token": "tok"');
-    expect(mocks.chmod).toHaveBeenCalledWith(expect.stringContaining('remote-nodes.json'), 0o600);
+    expect(mocks.chmod).toHaveBeenCalledWith(expect.stringContaining('remote-nodes.json.tmp'), 0o600);
+    expect(mocks.chmod.mock.invocationCallOrder[0]).toBeLessThan(mocks.rename.mock.invocationCallOrder[0]);
   });
 
   it('rejects invalid input with a dedicated error code', async () => {
@@ -86,6 +87,8 @@ describe('remote node registry', () => {
     expect(updated.name).toBe('Home 2');
     expect(updated.token).toBe('first');
     expect(await getRemoteNode(node.id)).toMatchObject({ token: 'first' });
+    await expect(updateRemoteNode(node.id, { token: 123 as unknown as string }))
+      .rejects.toMatchObject({ code: 'NODE_INVALID_TOKEN' });
   });
 
   it('rejects updates for unknown nodes', async () => {

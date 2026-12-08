@@ -3,7 +3,7 @@ import { useTranslations } from 'next-intl';
 import { ChevronRight, Folder, Monitor, Server } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { reportRemoteNodeError, selectRemoteNode, useNodesOverview } from '@/hooks/use-remote-nodes';
-import useRemoteNodeStore from '@/hooks/use-remote-node-store';
+import { useActiveNodeIdStable } from '@/hooks/use-remote-node-context';
 import type { INodeSummary } from '@/lib/remote-node-protocol';
 
 const countLabel = (summary: INodeSummary): string => {
@@ -12,11 +12,17 @@ const countLabel = (summary: INodeSummary): string => {
   return `${busy}/${busy + waiting}`;
 };
 
-const SidebarNodes = ({ mobile = false }: { mobile?: boolean }) => {
+interface ISidebarNodesProps {
+  mobile?: boolean;
+  onNavigate?: () => void;
+}
+
+const SidebarNodes = ({ mobile = false, onNavigate }: ISidebarNodesProps) => {
   const t = useTranslations('remoteNodes');
   const { data: overview } = useNodesOverview();
-  const activeNodeId = useRemoteNodeStore((s) => s.activeNodeId);
+  const activeNodeId = useActiveNodeIdStable();
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [switching, setSwitching] = useState(false);
 
   const entries = useMemo(() => {
     const local = overview?.local;
@@ -31,10 +37,15 @@ const SidebarNodes = ({ mobile = false }: { mobile?: boolean }) => {
   if (entries.length <= 1) return null;
 
   const handleSelect = async (nodeId: string | null, workspaceId?: string) => {
+    if (switching) return;
+    setSwitching(true);
     try {
+      onNavigate?.();
       await selectRemoteNode(nodeId, workspaceId ? { workspaceId } : undefined);
     } catch (error) {
       reportRemoteNodeError(error);
+    } finally {
+      setSwitching(false);
     }
   };
 
@@ -43,11 +54,12 @@ const SidebarNodes = ({ mobile = false }: { mobile?: boolean }) => {
       <div className={cn('flex items-center gap-1 px-1 pb-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground/70', mobile && 'min-h-6 text-xs')}>
         <span>{t('nodesTitle')}</span>
       </div>
-      <ul className="space-y-0.5">
+      <ul className={cn('space-y-0.5 overflow-y-auto', mobile ? 'max-h-40' : 'max-h-48')}>
         {entries.map(({ key, nodeId, summary }) => {
           const isActive = nodeId === activeNodeId;
           const isExpanded = expandedId === key;
           const offline = summary.online === false;
+          const incompatible = summary.error?.code === 'NODE_INCOMPATIBLE';
           return (
             <li key={key}>
               <div
@@ -71,16 +83,24 @@ const SidebarNodes = ({ mobile = false }: { mobile?: boolean }) => {
                 />
                 <button
                   type="button"
-                  className="min-w-0 flex-1 truncate text-left"
+                  disabled={switching || incompatible}
+                  title={incompatible ? t('errors.incompatible') : offline ? t('nodeOffline') : undefined}
+                  className="min-w-0 flex-1 truncate text-left disabled:cursor-not-allowed disabled:opacity-50"
                   onClick={() => handleSelect(nodeId)}
                   aria-current={isActive ? 'true' : undefined}
                 >
                   {nodeId === null ? t('localNode') : summary.name}
                 </button>
-                <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground/70">
-                  {countLabel(summary)}
-                </span>
-                {summary.workspaces.length > 0 && (
+                {offline ? (
+                  <span className="shrink-0 text-[10px] text-ui-red">
+                    {incompatible ? summary.error?.code : t('nodeOffline')}
+                  </span>
+                ) : (
+                  <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground/70">
+                    {countLabel(summary)}
+                  </span>
+                )}
+                {!isActive && summary.workspaces.length > 0 && (
                   <button
                     type="button"
                     className="shrink-0 rounded p-0.5 text-muted-foreground/70 hover:text-foreground"
@@ -94,21 +114,17 @@ const SidebarNodes = ({ mobile = false }: { mobile?: boolean }) => {
               </div>
               {isExpanded && !isActive && (
                 <ul className="mt-0.5 space-y-0.5 pl-5">
-                  {summary.workspaces.length === 0 && (
-                    <li className="px-1.5 py-0.5 text-[11px] text-muted-foreground/60">
-                      {offline ? t('nodeOffline') : t('noWorkspaces')}
-                    </li>
-                  )}
                   {summary.workspaces.map((workspace) => (
                     <li key={workspace.id}>
-                    <button
-                      type="button"
-                      className={cn(
-                        'flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left text-[11px] text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground',
-                        mobile && 'min-h-11 text-sm',
-                      )}
-                      onClick={() => handleSelect(nodeId, workspace.id)}
-                    >
+                      <button
+                        type="button"
+                        disabled={switching || incompatible}
+                        className={cn(
+                          'flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left text-[11px] text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground disabled:opacity-50',
+                          mobile && 'min-h-11 text-sm',
+                        )}
+                        onClick={() => handleSelect(nodeId, workspace.id)}
+                      >
                         <Folder className="h-3 w-3 shrink-0" aria-hidden="true" />
                         <span className="truncate">{workspace.name}</span>
                       </button>

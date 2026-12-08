@@ -1,11 +1,14 @@
 import http, { type IncomingMessage, type ServerResponse } from 'http';
 import https from 'https';
+import type { TLSSocket } from 'tls';
 import { pipeline, type Duplex } from 'stream';
 import { WebSocket, WebSocketServer } from 'ws';
 import { withoutBase } from '@/lib/base-path';
 import { createLogger } from '@/lib/logger';
 import {
   NODE_ERROR_STATUS,
+  canonicalizeApiPath,
+  isRemoteProxyPath,
   isRemoteProxyWsPath,
   markRemoteConfig,
   nodeError,
@@ -91,19 +94,21 @@ const applyResponseHeaders = (
   proxyRes: http.IncomingMessage,
   res: ServerResponse,
 ): void => {
+  const hopByHop = new Set([...HOP_BY_HOP_HEADERS, ...connectionNamedHeaders(proxyRes.headers)]);
   for (const [key, value] of Object.entries(proxyRes.headers)) {
     if (value === undefined) continue;
     const lower = key.toLowerCase();
-    if (lower === 'set-cookie' || lower === 'www-authenticate' || HOP_BY_HOP_HEADERS.has(lower)) continue;
+    if (lower === 'set-cookie' || lower === 'www-authenticate' || hopByHop.has(lower) || lower.startsWith('proxy-')) continue;
     res.setHeader(key, value);
   }
 };
 
-const isTimeoutMessage = (message: string): boolean => message.includes('timeout');
+const isTimeoutError = (error: NodeJS.ErrnoException): boolean =>
+  error.code === 'ETIMEDOUT' || error.message.toLowerCase().includes('timeout');
 
 const isAccessFilterRejection = (response: http.IncomingMessage): boolean =>
   response.statusCode === 403
-  && String(response.headers['content-type'] ?? '').startsWith('text/plain');
+  && String(response.headers['content-type'] ?? '').toLowerCase().startsWith('text/plain');
 
 // B uses JSON 403 for non-auth failures too (transcript permissions, path
 // checks, cross-site guards). Only an explicit auth failure may become
@@ -127,7 +132,9 @@ const requestHostname = (url: URL): string =>
 const resolveRemoteTarget = (baseUrl: string, requestUrl: string | undefined): URL | null => {
   try {
     const parsed = new URL(requestUrl ?? '/', 'http://localhost');
-    return new URL(`${withoutBase(parsed.pathname)}${parsed.search}`, baseUrl);
+    const canonical = canonicalizeApiPath(withoutBase(parsed.pathname));
+    if (!canonical) return null;
+    return new URL(`${canonical}${parsed.search}`, baseUrl);
   } catch {
     return null;
   }
@@ -203,7 +210,7 @@ export const proxyRemoteHttp = (
   node: IRemoteNode,
 ): void => {
   const target = resolveRemoteTarget(node.baseUrl, req.url);
-  if (!target || !target.pathname.startsWith('/api/')) {
+  if (!target || !isRemoteProxyPath(target.pathname)) {
     sendNodeError(res, nodeError('NODE_BAD_RESPONSE', 'Invalid remote API path'));
     return;
   }
@@ -229,6 +236,8 @@ export const proxyRemoteHttp = (
 
   proxyReq.on('socket', (socket) => {
     let phase: 'connect' | 'response' = 'connect';
+    const isHttps = target.protocol === 'https:';
+    const connectEvent = isHttps ? 'secureConnect' : 'connect';
     const onTimeout = () => {
       proxyReq.destroy(new Error(phase === 'connect' ? 'remote connect timeout' : 'remote response timeout'));
     };
@@ -238,15 +247,20 @@ export const proxyRemoteHttp = (
     };
     socket.setTimeout(CONNECT_TIMEOUT_MS);
     socket.on('timeout', onTimeout);
-    if (socket.connecting) {
-      socket.once('connect', useIdleTimeout);
-    } else {
+    const tlsSocket = socket as Partial<TLSSocket>;
+    const connected = isHttps
+      ? typeof tlsSocket.getProtocol === 'function' && Boolean(tlsSocket.getProtocol())
+      : !socket.connecting;
+    if (connected) {
       useIdleTimeout();
+    } else {
+      socket.once(connectEvent, useIdleTimeout);
     }
     // Keep-alive sockets are reused; remove this request's timer before the next one.
     proxyReq.once('close', () => {
       socket.removeListener('timeout', onTimeout);
-      socket.removeListener('connect', useIdleTimeout);
+      socket.removeListener(connectEvent, useIdleTimeout);
+      socket.setTimeout(0);
     });
   });
 
@@ -257,22 +271,47 @@ export const proxyRemoteHttp = (
       sendNodeError(res, nodeError('NODE_ACCESS_DENIED', 'Remote node does not allow this source address'));
       return;
     }
-    if (proxyRes.statusCode === 401 || proxyRes.statusCode === 403) {
+    if (proxyRes.statusCode === 401) {
+      proxyRes.resume();
+      log.warn(`auth failed for node ${node.id} ${target.pathname}`);
+      sendNodeError(res, nodeError('NODE_AUTH_FAILED', 'Remote node rejected the token'));
+      return;
+    }
+    if (proxyRes.statusCode === 403) {
       const chunks: Buffer[] = [];
       let size = 0;
+      let streaming = false;
+      const startStreaming = () => {
+        streaming = true;
+        applyResponseHeaders(proxyRes, res);
+        res.writeHead(403);
+        for (const buffered of chunks.splice(0)) {
+          res.write(buffered);
+        }
+      };
       proxyRes.on('data', (chunk: Buffer) => {
+        if (streaming) {
+          if (!res.destroyed) res.write(chunk);
+          return;
+        }
         size += chunk.length;
-        if (size <= MAX_AUTH_BODY_BYTES) chunks.push(chunk);
+        chunks.push(chunk);
+        if (size > MAX_AUTH_BODY_BYTES) startStreaming();
       });
       proxyRes.on('end', () => {
-        if (proxyRes.statusCode === 401 || isAuthFailureBody(Buffer.concat(chunks).toString('utf8'))) {
+        if (streaming) {
+          if (!res.destroyed) res.end();
+          return;
+        }
+        const body = Buffer.concat(chunks);
+        if (isAuthFailureBody(body.toString('utf8'))) {
           log.warn(`auth failed for node ${node.id} ${target.pathname}`);
           sendNodeError(res, nodeError('NODE_AUTH_FAILED', 'Remote node rejected the token'));
           return;
         }
         applyResponseHeaders(proxyRes, res);
-        res.writeHead(proxyRes.statusCode ?? 403);
-        res.end(Buffer.concat(chunks));
+        res.writeHead(403);
+        res.end(body);
       });
       proxyRes.on('error', () => {
         if (!res.destroyed) res.destroy();
@@ -300,13 +339,17 @@ export const proxyRemoteHttp = (
     });
   });
 
-  proxyReq.on('error', (error) => {
+  proxyReq.on('error', (error: NodeJS.ErrnoException) => {
     if (res.destroyed) return;
-    const timedOut = isTimeoutMessage(error.message);
+    const timedOut = isTimeoutError(error);
     log.warn(`proxy error for node ${node.id} ${target.pathname}: ${error.message}`);
     sendNodeError(res, timedOut
       ? nodeError('NODE_TIMEOUT', 'Remote node timed out')
       : nodeError('NODE_UNREACHABLE', 'Remote node is unreachable'));
+  });
+
+  req.on('error', () => {
+    proxyReq.destroy();
   });
 
   res.on('close', () => {
@@ -389,6 +432,16 @@ export const proxyRemoteWebSocket = (
       return;
     }
 
+    const isSyncWs = target.pathname === '/api/sync';
+    const sendSafe = (ws: WebSocket, payload: WebSocket.RawData, isBinary: boolean) => {
+      ws.send(payload, { binary: isBinary }, (error) => {
+        if (error && !closed) {
+          remote.terminate();
+          finish(NODE_FAILURE_CLOSE_CODE, 'node-unreachable');
+        }
+      });
+    };
+
     connectTimer.current = setTimeout(() => {
       remote.terminate();
       finish(NODE_FAILURE_CLOSE_CODE, 'node-timeout');
@@ -396,13 +449,19 @@ export const proxyRemoteWebSocket = (
 
     remote.on('open', () => {
       clearTimeout(connectTimer.current);
+      if (closed) {
+        remote.terminate();
+        return;
+      }
+      pendingBytes = 0;
       for (const item of pending.splice(0)) {
-        remote.send(item.data, { binary: item.isBinary });
+        sendSafe(remote, item.data, item.isBinary);
       }
       // A hung remote (process stopped, VM paused) keeps the TCP socket open and
       // would freeze the browser side forever; a missed pong closes it.
       remote.on('pong', () => { remoteAlive = true; });
       pingTimer.current = setInterval(() => {
+        if (closed || remote.readyState !== WebSocket.OPEN) return;
         if (!remoteAlive) {
           log.warn(`websocket ping timeout for node ${node.id} ${target.pathname}`);
           remote.terminate();
@@ -420,7 +479,8 @@ export const proxyRemoteWebSocket = (
           finish(NODE_FAILURE_CLOSE_CODE, 'node-backpressure');
           return;
         }
-        client.send(projectSyncMessage(data, isBinary), { binary: isBinary });
+        const payload = isSyncWs ? projectSyncMessage(data, isBinary) : data;
+        sendSafe(client, payload, isBinary);
       });
     });
 
@@ -431,6 +491,7 @@ export const proxyRemoteWebSocket = (
       const reason = status === 401 ? 'node-auth-failed' : status === 403 ? 'node-access-denied' : 'node-bad-response';
       log.warn(`websocket rejected by node ${node.id} ${target.pathname}: ${status}`);
       finish(NODE_FAILURE_CLOSE_CODE, reason);
+      remote.terminate();
     });
 
     remote.on('close', (code, reason) => {
@@ -438,9 +499,11 @@ export const proxyRemoteWebSocket = (
       clearInterval(pingTimer.current);
       if (closed) return;
       closed = true;
+      const mappedCode = safeCloseCode(code);
       const text = closeReason(reason);
+      const finalReason = mappedCode === NODE_FAILURE_CLOSE_CODE ? (text || 'node-closed') : text;
       if (client.readyState === WebSocket.OPEN) {
-        client.close(safeCloseCode(code), text || 'node-closed');
+        client.close(mappedCode, finalReason);
       } else {
         client.terminate();
       }
@@ -449,12 +512,11 @@ export const proxyRemoteWebSocket = (
     remote.on('error', (error) => {
       clearTimeout(connectTimer.current);
       clearInterval(pingTimer.current);
+      if (closed) return;
       log.warn(`websocket error for node ${node.id} ${target.pathname}: ${error.message}`);
-      if (!closed) {
-        closed = true;
-        if (client.readyState === WebSocket.OPEN) client.close(NODE_FAILURE_CLOSE_CODE, 'node-unreachable');
-        else client.terminate();
-      }
+      closed = true;
+      if (client.readyState === WebSocket.OPEN) client.close(NODE_FAILURE_CLOSE_CODE, 'node-unreachable');
+      else client.terminate();
     });
 
     client.on('message', (data, isBinary) => {
@@ -465,7 +527,7 @@ export const proxyRemoteWebSocket = (
           finish(NODE_FAILURE_CLOSE_CODE, 'node-backpressure');
           return;
         }
-        remote.send(data, { binary: isBinary });
+        sendSafe(remote, data, isBinary);
       } else if (remote.readyState === WebSocket.CONNECTING) {
         const size = Array.isArray(data)
           ? data.reduce((sum, part) => sum + part.byteLength, 0)
@@ -482,9 +544,12 @@ export const proxyRemoteWebSocket = (
     });
 
     client.on('close', (code, reason) => {
+      closed = true;
       clearTimeout(connectTimer.current);
       clearInterval(pingTimer.current);
-      if (remote.readyState === WebSocket.OPEN || remote.readyState === WebSocket.CONNECTING) {
+      pending.length = 0;
+      pendingBytes = 0;
+      if (remote.readyState === WebSocket.OPEN) {
         remote.close(safeCloseCode(code), closeReason(reason));
       } else {
         remote.terminate();
@@ -492,8 +557,11 @@ export const proxyRemoteWebSocket = (
     });
 
     client.on('error', () => {
+      closed = true;
       clearTimeout(connectTimer.current);
       clearInterval(pingTimer.current);
+      pending.length = 0;
+      pendingBytes = 0;
       remote.terminate();
     });
   });

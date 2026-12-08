@@ -6,6 +6,7 @@ import type { ISidebarItemsData } from '@/lib/sidebar-items-store';
 import {
   NODE_API_VERSION,
   nodeError,
+  normalizeNodeToken,
   type INodeError,
   type INodeSummary,
   type INodeTestResult,
@@ -40,6 +41,7 @@ type TFetch = typeof fetch;
 interface IRequestOptions {
   timeoutMs?: number;
   fetchImpl?: TFetch;
+  signal?: AbortSignal;
 }
 
 const isTimeoutError = (error: unknown): boolean =>
@@ -49,7 +51,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const isAccessFilterRejection = (response: Response): boolean =>
-  response.status === 403 && (response.headers.get('content-type') ?? '').startsWith('text/plain');
+  response.status === 403 && (response.headers.get('content-type') ?? '').toLowerCase().startsWith('text/plain');
 
 // JSON 403 is also used for non-auth failures (transcript permissions, path
 // checks). Only an explicit auth failure becomes NODE_AUTH_FAILED.
@@ -63,8 +65,15 @@ const requestJson = async (
   path: string,
   options: IRequestOptions = {},
 ): Promise<unknown> => {
-  const { timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl = fetch } = options;
+  const { timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl = fetch, signal: externalSignal } = options;
+  if (!normalizeNodeToken(node.token)) {
+    throw new RemoteNodeClientError(
+      nodeError('NODE_BAD_RESPONSE', 'Remote node token is not a valid HTTP header value'),
+    );
+  }
   const url = `${node.baseUrl}${path}`;
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const signal = externalSignal ? AbortSignal.any([timeoutSignal, externalSignal]) : timeoutSignal;
   let response: Response;
   try {
     response = await fetchImpl(url, {
@@ -75,7 +84,7 @@ const requestJson = async (
       },
       redirect: 'manual',
       cache: 'no-store',
-      signal: AbortSignal.timeout(timeoutMs),
+      signal,
     });
   } catch (error) {
     if (isTimeoutError(error)) {
@@ -245,12 +254,23 @@ export const fetchPeerInitialData = async (
   node: IRemoteNode,
   options: IRequestOptions = {},
 ): Promise<IPeerInitialData> => {
-  const [workspace, config, quickPrompts, sidebarItems] = await Promise.all([
-    requestJson(node, '/api/workspace', options),
-    requestJson(node, '/api/config', options),
-    requestJson(node, '/api/quick-prompts', options),
-    requestJson(node, '/api/sidebar-items', options),
-  ]);
+  const controller = new AbortController();
+  const sharedOptions: IRequestOptions = { ...options, signal: controller.signal };
+  let workspace: unknown;
+  let config: unknown;
+  let quickPrompts: unknown;
+  let sidebarItems: unknown;
+  try {
+    [workspace, config, quickPrompts, sidebarItems] = await Promise.all([
+      requestJson(node, '/api/workspace', sharedOptions),
+      requestJson(node, '/api/config', sharedOptions),
+      requestJson(node, '/api/quick-prompts', sharedOptions),
+      requestJson(node, '/api/sidebar-items', sharedOptions),
+    ]);
+  } catch (error) {
+    controller.abort();
+    throw error;
+  }
 
   if (!isRecord(workspace) || !Array.isArray(workspace.workspaces)) {
     throw new RemoteNodeClientError(nodeError('NODE_BAD_RESPONSE', 'Remote node returned invalid workspace data'));

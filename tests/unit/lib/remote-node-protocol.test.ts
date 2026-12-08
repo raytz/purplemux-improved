@@ -90,6 +90,18 @@ describe('remote node protocol', () => {
     expect(isRemoteProxyPath('/_next/static/x.js')).toBe(false);
   });
 
+  it('normalizes duplicate/trailing slashes and rejects encoded traversal bypasses', () => {
+    expect(isLocalOnlyApiPath('/api//nodes/local-token')).toBe(true);
+    expect(isLocalOnlyApiPath('/api/codex/launch-args/')).toBe(true);
+    expect(isLocalOnlyApiPath('/api/keybindings/')).toBe(true);
+    expect(isRemoteProxyPath('/api//nodes/local-token')).toBe(false);
+    expect(isRemoteProxyPath('/api/codex/launch-args/')).toBe(false);
+    expect(isRemoteProxyPath('/api/workspace/%2e%2e/nodes/local-token')).toBe(false);
+    expect(isRemoteProxyPath('/api/nodes%2flocal-token')).toBe(false);
+    expect(isRemoteProxyPath('/api/config/')).toBe(true);
+    expect(isRemoteProxyPath('/api//config')).toBe(true);
+  });
+
   it('proxies only the known websocket paths', () => {
     expect(isRemoteProxyWsPath('/api/terminal')).toBe(true);
     expect(isRemoteProxyWsPath('/api/timeline')).toBe(true);

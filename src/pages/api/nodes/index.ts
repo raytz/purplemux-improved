@@ -1,6 +1,12 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { NODE_ERROR_STATUS, toPublicNode } from '@/lib/remote-node-protocol';
-import { createRemoteNode, getRemoteNodesSnapshot, RemoteNodeValidationError } from '@/lib/remote-nodes';
+import {
+  createRemoteNode,
+  getRemoteNodesSnapshot,
+  RemoteNodeStorageError,
+  RemoteNodeValidationError,
+} from '@/lib/remote-nodes';
+import { invalidateRemoteNodeOverview } from '@/lib/remote-node-overview';
 
 const handler = async (req: NextApiRequest, res: NextApiResponse) => {
   res.setHeader('Cache-Control', 'no-store');
@@ -20,10 +26,14 @@ const handler = async (req: NextApiRequest, res: NextApiResponse) => {
         baseUrl: req.body?.baseUrl,
         token: req.body?.token,
       });
+      invalidateRemoteNodeOverview(node.id);
       return res.status(201).json({ node: toPublicNode(node) });
     } catch (error) {
       if (error instanceof RemoteNodeValidationError) {
         return res.status(NODE_ERROR_STATUS[error.code]).json({ error: error.message, code: error.code });
+      }
+      if (error instanceof RemoteNodeStorageError) {
+        return res.status(503).json({ error: error.message });
       }
       throw error;
     }

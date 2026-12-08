@@ -52,6 +52,13 @@ export class RemoteNodeValidationError extends Error {
   }
 }
 
+export class RemoteNodeStorageError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'RemoteNodeStorageError';
+  }
+}
+
 const emptyData = (): IRemoteNodesData => ({
   version: 1,
   nodes: [],
@@ -123,7 +130,10 @@ const readData = async (): Promise<IReadResult> => {
   const data = parseData(raw);
   if (!data) {
     log.warn('remote-nodes.json is invalid; preserving a backup and starting empty');
-    await fs.copyFile(NODES_FILE, `${NODES_FILE}.bak`).catch(() => {});
+    const backup = `${NODES_FILE}.bak`;
+    await fs.copyFile(NODES_FILE, backup)
+      .then(() => fs.chmod(backup, 0o600))
+      .catch(() => {});
     const empty = emptyData();
     publish(empty);
     return { data: empty, readable: true };
@@ -135,7 +145,7 @@ const readData = async (): Promise<IReadResult> => {
 
 const readWritableData = async (): Promise<IRemoteNodesData> => {
   const { data, readable } = await readData();
-  if (!readable) throw new Error('remote-nodes.json is unreadable; refusing to overwrite it');
+  if (!readable) throw new RemoteNodeStorageError('remote-nodes.json is unreadable; refusing to overwrite it');
   return data;
 };
 
@@ -145,8 +155,8 @@ const writeData = async (data: IRemoteNodesData): Promise<void> => {
   const serialized = JSON.stringify(data, null, 2);
   try {
     await fs.writeFile(tmp, serialized, { mode: 0o600 });
+    await fs.chmod(tmp, 0o600).catch(() => {});
     await fs.rename(tmp, NODES_FILE);
-    await fs.chmod(NODES_FILE, 0o600).catch(() => {});
   } catch (error) {
     await fs.unlink(tmp).catch(() => {});
     throw error;
@@ -243,13 +253,13 @@ export const updateRemoteNode = async (
 
     const current = data.nodes[index];
     const now = new Date().toISOString();
+    const keepExistingToken = updates.token === undefined
+      || (typeof updates.token === 'string' && updates.token.trim() === '');
     const nextNode: IRemoteNode = {
       ...current,
       name: updates.name === undefined ? current.name : requireName(updates.name),
       baseUrl: updates.baseUrl === undefined ? current.baseUrl : requireBaseUrl(updates.baseUrl),
-      token: typeof updates.token === 'string' && updates.token.trim()
-        ? requireToken(updates.token)
-        : current.token,
+      token: keepExistingToken ? current.token : requireToken(updates.token),
       updatedAt: now,
     };
     const nextNodes = data.nodes.slice();

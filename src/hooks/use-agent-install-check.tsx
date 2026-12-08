@@ -13,7 +13,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import type { IRuntimePreflightResult } from '@/types/preflight';
-import { useIsRemoteMode } from '@/hooks/use-remote-node-store';
+import { useIsRemoteModeStable } from '@/hooks/use-remote-node-context';
 import type { TNodeErrorCode } from '@/lib/remote-node-protocol';
 
 export type TAgentInstallProvider = 'claude' | 'codex';
@@ -66,7 +66,7 @@ export const useAgentInstallCheck = () => {
   const t = useTranslations('toolsRequired');
   const tc = useTranslations('common');
   const tr = useTranslations('remoteNodes');
-  const isRemote = useIsRemoteMode();
+  const isRemote = useIsRemoteModeStable();
   const [installTarget, setInstallTarget] = useState<IInstallTarget | null>(null);
   const [codexGuideOpen, setCodexGuideOpen] = useState(false);
   const [installPrompt, setInstallPrompt] = useState<IInstallPrompt | null>(null);

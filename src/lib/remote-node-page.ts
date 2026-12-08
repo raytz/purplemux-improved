@@ -3,7 +3,14 @@ import { getConfig } from '@/lib/config-store';
 import { toPublicConfig } from '@/lib/public-config';
 import { loadMessagesServer } from '@/lib/load-messages';
 import { createLogger } from '@/lib/logger';
-import { markRemoteConfig, nodeError, projectRemoteConfig, type INodeError, type IRemoteNode } from '@/lib/remote-node-protocol';
+import {
+  markRemoteConfig,
+  nodeError,
+  projectRemoteConfig,
+  stripRemoteConfigFields,
+  type INodeError,
+  type IRemoteNode,
+} from '@/lib/remote-node-protocol';
 import type { IWorkspaceInitialData } from '@/hooks/use-workspace-store';
 import type { IConfigInitialData } from '@/hooks/use-config-store';
 import type { IQuickPromptsData } from '@/lib/quick-prompts-store';
@@ -66,6 +73,21 @@ const getLocalInitialConfig = async (): Promise<IConfigInitialData> => {
   };
 };
 
+const mergeRemoteInitialConfig = (
+  localConfig: IConfigInitialData,
+  peerConfig: IConfigInitialData,
+): IConfigInitialData => ({
+  // Strip local appearance fields and A's updatedAt so unset remote appearance
+  // keys fall back to defaults instead of bleeding A's theme/CSS or seeding the
+  // remote timestamp guard with A's clock. `localBase: true` tells hydrate() to
+  // apply A's local fields (locale, notifications, auth status, etc.) from this
+  // SSR snapshot while still tracking the remote clock independently.
+  ...stripRemoteConfigFields(localConfig as Record<string, unknown>),
+  ...pickAppearance(peerConfig),
+  locale: localConfig.locale,
+  localBase: true,
+});
+
 export const buildRemotePageData = async (node: IRemoteNode): Promise<IRemotePageData> => {
   const localConfig = await getLocalInitialConfig();
   const localLocale = localConfig.locale;
@@ -76,8 +98,7 @@ export const buildRemotePageData = async (node: IRemoteNode): Promise<IRemotePag
     ]);
     return {
       initialWorkspace: peer.workspace,
-      // A local config is the base; only the remote node's appearance fields may override it.
-      initialConfig: { ...localConfig, ...pickAppearance(peer.config), locale: localLocale },
+      initialConfig: mergeRemoteInitialConfig(localConfig, peer.config),
       initialQuickPrompts: peer.quickPrompts,
       initialSidebarItems: peer.sidebarItems,
       messages,
@@ -106,7 +127,7 @@ export const buildRemoteSecondaryConfig = async (node: IRemoteNode): Promise<ICo
   const localConfig = await getLocalInitialConfig();
   try {
     const peerConfig = await fetchPeerConfig(node, { timeoutMs: SECONDARY_CONFIG_TIMEOUT_MS });
-    return { ...localConfig, ...pickAppearance(peerConfig), locale: localConfig.locale };
+    return mergeRemoteInitialConfig(localConfig, peerConfig);
   } catch (error) {
     log.warn(`remote config fetch failed for node ${node.id}: ${error instanceof Error ? error.message : String(error)}`);
     return localConfig;

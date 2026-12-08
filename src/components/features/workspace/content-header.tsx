@@ -16,11 +16,12 @@ import { formatHotkeyForDisplay } from '@/lib/keyboard-shortcuts';
 import ShortcutKey from '@/components/shortcut-key';
 import isElectron from '@/hooks/use-is-electron';
 import SystemResources from '@/components/layout/system-resources';
+import RemoteNodeBadge from '@/components/layout/remote-node-badge';
 import NotificationCenter from '@/components/features/workspace/notification-center';
 import { buildEditorUrl, isSafeEditorTarget, canOpenEditorTarget } from '@/lib/editor-url';
 import { openEditorTarget } from '@/lib/open-editor';
 import { EditorIcon } from '@/components/icons/editor-icons';
-import { useIsRemoteMode } from '@/hooks/use-remote-node-store';
+import { useIsRemoteModeStable } from '@/hooks/use-remote-node-context';
 import useGitStatusStore, {
   formatGitStatusSummary,
   getGitStatusIndicators,
@@ -127,7 +128,7 @@ const ContentHeader = ({
 
   const editorUrl = useConfigStore((state) => state.editorUrl);
   const editorPreset = useConfigStore((state) => state.editorPreset);
-  const isRemote = useIsRemoteMode();
+  const isRemote = useIsRemoteModeStable();
 
   const editorTarget = useMemo(
     () => buildEditorUrl(editorPreset, editorUrl, activeTabCwd || activeTab?.cwd || '/'),
@@ -149,8 +150,9 @@ const ContentHeader = ({
       onClick={inline ? (event) => event.stopPropagation() : undefined}
       {...(isElectron ? { style: { WebkitAppRegion: 'drag' } as React.CSSProperties } : {})}
     >
-      <div className="mr-auto shrink-0" {...(isElectron ? { style: { WebkitAppRegion: 'no-drag' } as React.CSSProperties } : {})}>
+      <div className="mr-auto flex shrink-0 items-center gap-2" {...(isElectron ? { style: { WebkitAppRegion: 'no-drag' } as React.CSSProperties } : {})}>
         <SystemResources />
+        <RemoteNodeBadge showBackButton={!inline} />
       </div>
       <TooltipProvider>
         <div

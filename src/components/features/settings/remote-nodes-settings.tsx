@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslations } from 'next-intl';
+import { useSWRConfig } from 'swr';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -28,20 +29,22 @@ import {
 } from '@/components/ui/alert-dialog';
 import { copyToClipboard } from '@/lib/clipboard';
 import { broadcastNodeChange, markDeletedActiveNode } from '@/hooks/use-remote-nodes';
-import useRemoteNodeStore from '@/hooks/use-remote-node-store';
+import { useActiveNodeIdStable } from '@/hooks/use-remote-node-context';
 import {
   NODE_NAME_MAX_LENGTH,
   NODE_TOKEN_MAX_LENGTH,
   normalizeNodeBaseUrl,
+  normalizeNodeName,
+  normalizeNodeToken,
   type INodeTestResult,
   type IRemoteNodePublic,
   type TNodeErrorCode,
 } from '@/lib/remote-node-protocol';
 
 const nodeFormSchema = z.object({
-  name: z.string().trim().min(1).max(NODE_NAME_MAX_LENGTH),
+  name: z.string().trim().refine((value) => normalizeNodeName(value) !== null),
   baseUrl: z.string().trim().refine((value) => normalizeNodeBaseUrl(value) !== null),
-  token: z.string().trim().max(NODE_TOKEN_MAX_LENGTH),
+  token: z.string().trim().max(NODE_TOKEN_MAX_LENGTH).refine((value) => !value || normalizeNodeToken(value) !== null),
 });
 
 type TNodeFormValues = z.infer<typeof nodeFormSchema>;
@@ -71,10 +74,12 @@ const RemoteNodesSettings = () => {
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<IRemoteNodePublic | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
   const [testResults, setTestResults] = useState<Record<string, INodeTestResult>>({});
-  const activeNodeId = useRemoteNodeStore((state) => state.activeNodeId);
+  const activeNodeId = useActiveNodeIdStable();
+  const { mutate } = useSWRConfig();
 
   const { register, handleSubmit, reset, setError, formState: { errors } } = useForm<TNodeFormValues>({
     resolver: zodResolver(nodeFormSchema),
@@ -123,6 +128,7 @@ const RemoteNodesSettings = () => {
       }
       const result = (await response.json()) as INodeTestResult;
       setTestResults((prev) => ({ ...prev, [node.id]: result }));
+      void mutate('/api/nodes/overview');
       if (result.ok) toast.success(t('testSucceeded'));
       else toast.error(t(ERROR_KEYS[result.error?.code ?? 'NODE_BAD_RESPONSE']));
     } catch {
@@ -165,6 +171,7 @@ const RemoteNodesSettings = () => {
       toast.success(tc('saved'));
       setFormOpen(false);
       loadNodes();
+      void mutate('/api/nodes/overview');
     } catch {
       toast.error(t('errors.saveFailed'));
     } finally {
@@ -173,7 +180,8 @@ const RemoteNodesSettings = () => {
   });
 
   const handleDelete = async () => {
-    if (!deleteTarget) return;
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
     try {
       const response = await fetch(`/api/nodes/${deleteTarget.id}`, { method: 'DELETE' });
       if (!response.ok) {
@@ -192,8 +200,11 @@ const RemoteNodesSettings = () => {
       toast.success(t('deleted'));
       setDeleteTarget(null);
       loadNodes();
+      void mutate('/api/nodes/overview');
     } catch {
       toast.error(t('errors.deleteFailed'));
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -214,12 +225,13 @@ const RemoteNodesSettings = () => {
           <Button
             variant="ghost"
             size="icon"
+            disabled={!localToken}
             onClick={() => setTokenVisible((prev) => !prev)}
             aria-label={tokenVisible ? t('hideToken') : t('showToken')}
           >
             {tokenVisible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
           </Button>
-          <Button variant="ghost" size="icon" onClick={handleCopyToken} aria-label={t('copyToken')}>
+          <Button variant="ghost" size="icon" disabled={!localToken} onClick={handleCopyToken} aria-label={t('copyToken')}>
             {copied ? <Check className="h-4 w-4 text-positive" /> : <Copy className="h-4 w-4" />}
           </Button>
         </div>
@@ -309,57 +321,59 @@ const RemoteNodesSettings = () => {
           <DialogHeader>
             <DialogTitle>{editingId ? t('editNode') : t('addNode')}</DialogTitle>
           </DialogHeader>
-          <div className="space-y-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="node-name">{t('name')}</Label>
-              <Input
-                id="node-name"
-                placeholder={t('namePlaceholder')}
-                maxLength={NODE_NAME_MAX_LENGTH}
-                aria-invalid={!!errors.name}
-                {...register('name')}
-              />
-              {errors.name && (
-                <p role="alert" className="text-xs text-destructive">{t('errors.invalidName')}</p>
-              )}
+          <form onSubmit={submitForm} className="space-y-4">
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="node-name">{t('name')}</Label>
+                <Input
+                  id="node-name"
+                  placeholder={t('namePlaceholder')}
+                  maxLength={NODE_NAME_MAX_LENGTH}
+                  aria-invalid={!!errors.name}
+                  {...register('name')}
+                />
+                {errors.name && (
+                  <p role="alert" className="text-xs text-destructive">{t('errors.invalidName')}</p>
+                )}
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="node-base-url">{t('baseUrl')}</Label>
+                <Input
+                  id="node-base-url"
+                  placeholder={t('baseUrlPlaceholder')}
+                  aria-invalid={!!errors.baseUrl}
+                  {...register('baseUrl')}
+                />
+                {errors.baseUrl && (
+                  <p role="alert" className="text-xs text-destructive">{t('errors.invalidUrl')}</p>
+                )}
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="node-token">{t('token')}</Label>
+                <Input
+                  id="node-token"
+                  type="password"
+                  placeholder={t('tokenPlaceholder')}
+                  maxLength={NODE_TOKEN_MAX_LENGTH}
+                  aria-invalid={!!errors.token}
+                  {...register('token')}
+                />
+                {errors.token && (
+                  <p role="alert" className="text-xs text-destructive">{errors.token.message || t('errors.invalidToken')}</p>
+                )}
+                {editingId && <p className="text-xs text-muted-foreground/70">{t('tokenLeaveEmpty')}</p>}
+              </div>
             </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="node-base-url">{t('baseUrl')}</Label>
-              <Input
-                id="node-base-url"
-                placeholder={t('baseUrlPlaceholder')}
-                aria-invalid={!!errors.baseUrl}
-                {...register('baseUrl')}
-              />
-              {errors.baseUrl && (
-                <p role="alert" className="text-xs text-destructive">{t('errors.invalidUrl')}</p>
-              )}
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="node-token">{t('token')}</Label>
-              <Input
-                id="node-token"
-                type="password"
-                placeholder={t('tokenPlaceholder')}
-                maxLength={NODE_TOKEN_MAX_LENGTH}
-                aria-invalid={!!errors.token}
-                {...register('token')}
-              />
-              {errors.token && (
-                <p role="alert" className="text-xs text-destructive">{errors.token.message || t('errors.invalidToken')}</p>
-              )}
-              {editingId && <p className="text-xs text-muted-foreground/70">{t('tokenLeaveEmpty')}</p>}
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setFormOpen(false)}>
-              {tc('cancel')}
-            </Button>
-            <Button onClick={submitForm} disabled={saving}>
-              {saving ? <Spinner className="h-3.5 w-3.5" /> : null}
-              {tc('save')}
-            </Button>
-          </DialogFooter>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setFormOpen(false)}>
+                {tc('cancel')}
+              </Button>
+              <Button type="submit" disabled={saving}>
+                {saving ? <Spinner className="h-3.5 w-3.5" /> : null}
+                {tc('save')}
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
 
@@ -380,8 +394,8 @@ const RemoteNodesSettings = () => {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>{tc('cancel')}</AlertDialogCancel>
-            <AlertDialogAction onClick={handleDelete}>{tc('delete')}</AlertDialogAction>
+            <AlertDialogCancel disabled={deleting}>{tc('cancel')}</AlertDialogCancel>
+            <AlertDialogAction disabled={deleting} onClick={handleDelete}>{tc('delete')}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

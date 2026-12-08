@@ -164,7 +164,7 @@ Remote purplemux instances registered in this instance (the "A" side of the chai
       "id": "node_XXXXXXXXXXXX",
       "name": "Home server",
       "baseUrl": "https://home.ts.net:8022",
-      "token": "<B 的 cli-token>",
+      "token": "<B's cli-token>",
       "createdAt": "2026-12-05T00:00:00.000Z",
       "updatedAt": "2026-12-05T00:00:00.000Z"
     }

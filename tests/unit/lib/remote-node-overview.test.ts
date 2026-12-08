@@ -12,7 +12,7 @@ vi.mock('@/lib/status-manager', () => ({ getStatusManager: mocks.getStatusManage
 vi.mock('@/lib/remote-nodes', () => ({ listRemoteNodes: mocks.listRemoteNodes }));
 vi.mock('@/lib/remote-node-client', () => ({ fetchPeerOverview: mocks.fetchPeerOverview }));
 
-import { getNodesOverview, getRemoteNodeSummary } from '@/lib/remote-node-overview';
+import { getNodesOverview, getRemoteNodeSummary, invalidateRemoteNodeOverview } from '@/lib/remote-node-overview';
 import type { IRemoteNode } from '@/lib/remote-node-protocol';
 
 const node = (id: string): IRemoteNode => ({
@@ -128,5 +128,22 @@ describe('node overview aggregation', () => {
     const [summaryA, summaryB] = await Promise.all([first, second]);
     expect(summaryA).toEqual(summaryB);
     expect(mocks.fetchPeerOverview).toHaveBeenCalledTimes(1);
+  });
+
+  it('invalidates cached summaries and prevents stale in-flight fetches from repopulating cache', async () => {
+    let resolveFirst: (value: unknown) => void = () => undefined;
+    mocks.fetchPeerOverview
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }))
+      .mockResolvedValueOnce({ id: 'node_online0001', name: 'Renamed', online: true, workspaces: [], groups: [], counts: { busy: 1, waiting: 0 } });
+
+    const first = getRemoteNodeSummary(node('node_online0001'));
+    invalidateRemoteNodeOverview('node_online0001');
+    const second = await getRemoteNodeSummary(node('node_online0001'));
+    resolveFirst({ id: 'node_online0001', name: 'Old', online: false, workspaces: [], groups: [], counts: { busy: 0, waiting: 0 } });
+    await first;
+
+    expect(second.name).toBe('Renamed');
+    expect((await getRemoteNodeSummary(node('node_online0001'))).name).toBe('Renamed');
+    expect(mocks.fetchPeerOverview).toHaveBeenCalledTimes(2);
   });
 });

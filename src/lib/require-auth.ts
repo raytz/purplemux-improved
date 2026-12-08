@@ -3,7 +3,8 @@ import { verifySessionToken, SESSION_COOKIE } from '@/lib/auth';
 import { getCachedPreflightStatus } from '@/lib/preflight';
 import { getConfig } from '@/lib/config-store';
 import { toPublicConfig } from '@/lib/public-config';
-import { NODE_COOKIE, type IRemoteNode } from '@/lib/remote-node-protocol';
+import { NODE_COOKIE, isValidNodeId, type IRemoteNode } from '@/lib/remote-node-protocol';
+import { buildNodeCookie } from '@/lib/remote-node-cookie';
 
 interface IRequireAuthOptions {
   skipPreflight?: boolean;
@@ -12,8 +13,15 @@ interface IRequireAuthOptions {
 const lookupActiveNode = async (context: GetServerSidePropsContext): Promise<IRemoteNode | null> => {
   const nodeId = context.req.cookies[NODE_COOKIE];
   if (!nodeId) return null;
+  if (!isValidNodeId(nodeId)) {
+    context.res?.setHeader('Set-Cookie', buildNodeCookie(null, context.req.headers['x-forwarded-proto'] === 'https'));
+    return null;
+  }
   const { lookupRemoteNode } = await import('@/lib/remote-nodes');
-  const { node } = await lookupRemoteNode(nodeId);
+  const { node, readable } = await lookupRemoteNode(nodeId);
+  if (!node && readable) {
+    context.res?.setHeader('Set-Cookie', buildNodeCookie(null, context.req.headers['x-forwarded-proto'] === 'https'));
+  }
   return node;
 };
 

@@ -17,8 +17,8 @@ interface IPageShellProps {
   children: ReactNode;
 }
 
-const PageContent = ({ children }: { children: ReactNode }) => {
-  const webviewActive = useWebviewStore((s) => s.activeId !== null);
+const PageContent = ({ children, isRemote }: { children: ReactNode; isRemote: boolean }) => {
+  const webviewActive = useWebviewStore((s) => s.activeId !== null) && !isRemote;
   return (
     <div
       className="flex min-h-0 flex-1 flex-col"
@@ -59,7 +59,7 @@ const PageShell = ({ children }: IPageShellProps) => {
       <Sidebar />
       <div className="relative flex min-w-0 flex-1 flex-col">
         {!isRemote && <AppUpdateSettings compact />}
-        <PageContent>{children}</PageContent>
+        <PageContent isRemote={isRemote}>{children}</PageContent>
         {!isRemote && <WebviewLayer />}
       </div>
     </div>

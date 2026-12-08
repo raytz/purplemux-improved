@@ -17,6 +17,7 @@ vi.mock('@/lib/load-messages', () => ({ loadMessagesServer: mocks.loadMessagesSe
 import { RemoteNodeClientError } from '@/lib/remote-node-client';
 import { buildRemotePageData, buildRemoteSecondaryConfig } from '@/lib/remote-node-page';
 import type { IRemoteNode } from '@/lib/remote-node-protocol';
+import useConfigStore, { resetConfigHydrationBaselines } from '@/hooks/use-config-store';
 
 const node: IRemoteNode = {
   id: 'node_abcdefgh1234',
@@ -48,8 +49,44 @@ describe('remote page data', () => {
 
     expect(mocks.loadMessagesServer).toHaveBeenCalledWith('en');
     expect(result.initialWorkspace).toEqual(peer.workspace);
-    expect(result.initialConfig).toMatchObject({ appTheme: 'dark', hasAuthPassword: false, locale: 'en', remote: true });
+    expect(result.initialConfig).toMatchObject({ appTheme: 'dark', hasAuthPassword: false, locale: 'en', remote: true, localBase: true });
     expect(result.remoteError).toBeNull();
+  });
+
+  it('hydrates hosting local settings while isolating unset remote appearance and clocks', async () => {
+    resetConfigHydrationBaselines();
+    useConfigStore.setState({ locale: 'en', hasAuthPassword: false, notificationsEnabled: true, customCSS: '', appTheme: null });
+    mocks.getConfig.mockResolvedValue({
+      locale: 'zh-CN',
+      authPassword: 'hash',
+      notificationsEnabled: false,
+      customCSS: 'body { color: red; }',
+      appTheme: 'light',
+      updatedAt: '2099-01-01T00:00:00.000Z',
+    });
+    mocks.fetchPeerInitialData.mockResolvedValue({
+      ...peer,
+      config: { appTheme: 'dark', locale: 'ko', updatedAt: '2026-01-01T00:00:00.000Z' },
+    });
+
+    const result = await buildRemotePageData(node);
+    useConfigStore.getState().hydrate(result.initialConfig);
+
+    expect(useConfigStore.getState().locale).toBe('zh-CN');
+    expect(useConfigStore.getState().hasAuthPassword).toBe(true);
+    expect(useConfigStore.getState().notificationsEnabled).toBe(false);
+    expect(useConfigStore.getState().appTheme).toBe('dark');
+    expect(useConfigStore.getState().customCSS).toBe('');
+
+    // Subsequent remote sync with B's clock (earlier than A's 2099) must still apply and keep A's locale.
+    useConfigStore.getState().hydrate({
+      appTheme: 'system',
+      remote: true,
+      updatedAt: '2026-01-02T00:00:00.000Z',
+    });
+    expect(useConfigStore.getState().appTheme).toBe('system');
+    expect(useConfigStore.getState().locale).toBe('zh-CN');
+    resetConfigHydrationBaselines();
   });
 
   it('does not present the remote instance as passwordless when it is offline', async () => {

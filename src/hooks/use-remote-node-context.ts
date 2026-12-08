@@ -11,6 +11,14 @@ export const RemoteNodeSsrProvider = RemoteNodeSsrContext.Provider;
 
 export const useSsrRemoteNodeId = (): string | null | undefined => useContext(RemoteNodeSsrContext);
 
+export const useActiveNodeIdStable = (): string | null => {
+  const ssrNodeId = useSsrRemoteNodeId();
+  const loaded = useRemoteNodeStore((s) => s.loaded);
+  const storeNodeId = useRemoteNodeStore((s) => s.activeNodeId);
+  if (loaded || ssrNodeId === undefined) return storeNodeId;
+  return ssrNodeId;
+};
+
 /**
  * Remote detection that is stable on the first paint: the SSR prop decides
  * until the active-node query has answered, then the live store takes over.

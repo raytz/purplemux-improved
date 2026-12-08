@@ -1,5 +1,8 @@
 import { create } from 'zustand';
 import { useTheme } from 'next-themes';
+import { toast } from 'sonner';
+import { t } from '@/lib/i18n';
+import useConfigStore from '@/hooks/use-config-store';
 import { getTerminalTheme, TERMINAL_THEMES, DEFAULT_THEME_IDS } from '@/lib/terminal-themes';
 import type { ITerminalThemeIds } from '@/lib/terminal-themes';
 
@@ -19,7 +22,16 @@ const useThemeIdStore = create<IThemeIdState>((set) => ({
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ terminalTheme: next }),
-      }).catch(() => {});
+      })
+        .then(async (response) => {
+          if (response.ok) return;
+          const data = await response.json().catch(() => null);
+          throw new Error((data as { error?: string } | null)?.error ?? `HTTP ${response.status}`);
+        })
+        .catch(() => {
+          toast.error(t('settings', 'saveFailed'));
+          void useConfigStore.getState().syncConfig();
+        });
       return { themeIds: next };
     });
   },

@@ -113,7 +113,7 @@ export const toPublicNode = (node: IRemoteNode): IRemoteNodePublic => ({
 export const isValidNodeId = (value: unknown): value is string =>
   typeof value === 'string' && NODE_ID_PATTERN.test(value);
 
-const REMOTE_CONFIG_KEYS = [
+export const REMOTE_CONFIG_KEYS = [
   'appTheme',
   'terminalTheme',
   'customCSS',
@@ -123,6 +123,17 @@ const REMOTE_CONFIG_KEYS = [
   'lineHeightCustom',
   'terminalKeyBar',
 ] as const;
+
+export const stripRemoteConfigFields = <T extends Record<string, unknown>>(value: T): Record<string, unknown> => {
+  const result: Record<string, unknown> = { ...value };
+  for (const key of REMOTE_CONFIG_KEYS) {
+    delete result[key];
+  }
+  delete result.updatedAt;
+  delete result.remote;
+  delete result.localBase;
+  return result;
+};
 
 export const projectRemoteConfig = (value: unknown): Record<string, unknown> => {
   if (!value || typeof value !== 'object') return {};
@@ -275,13 +286,26 @@ const LOCAL_ONLY_API_PREFIXES = [
   '/api/cli/',
 ];
 
-export const isLocalOnlyApiPath = (pathname: string): boolean => {
-  if (LOCAL_ONLY_API_EXACT.has(pathname)) return true;
-  return LOCAL_ONLY_API_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+export const canonicalizeApiPath = (pathname: string): string | null => {
+  if (!pathname.startsWith('/')) return null;
+  if (/%2f|%5c|%00|[\\\x00]/i.test(pathname)) return null;
+  if (/(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/i.test(pathname)) return null;
+  const collapsed = pathname.replace(/\/{2,}/g, '/');
+  return collapsed.length > 1 ? collapsed.replace(/\/+$/, '') : collapsed;
 };
 
-export const isRemoteProxyPath = (pathname: string): boolean =>
-  pathname.startsWith('/api/') && !isLocalOnlyApiPath(pathname);
+export const isLocalOnlyApiPath = (pathname: string): boolean => {
+  const canonical = canonicalizeApiPath(pathname);
+  if (!canonical) return false;
+  if (LOCAL_ONLY_API_EXACT.has(canonical)) return true;
+  return LOCAL_ONLY_API_PREFIXES.some((prefix) => canonical.startsWith(prefix));
+};
+
+export const isRemoteProxyPath = (pathname: string): boolean => {
+  const canonical = canonicalizeApiPath(pathname);
+  if (!canonical) return false;
+  return canonical.startsWith('/api/') && !isLocalOnlyApiPath(canonical);
+};
 
 export const REMOTE_PROXY_WS_PATHS = new Set([
   '/api/terminal',
@@ -290,5 +314,7 @@ export const REMOTE_PROXY_WS_PATHS = new Set([
   '/api/status',
 ]);
 
-export const isRemoteProxyWsPath = (pathname: string): boolean =>
-  REMOTE_PROXY_WS_PATHS.has(pathname);
+export const isRemoteProxyWsPath = (pathname: string): boolean => {
+  const canonical = canonicalizeApiPath(pathname);
+  return canonical !== null && REMOTE_PROXY_WS_PATHS.has(canonical);
+};

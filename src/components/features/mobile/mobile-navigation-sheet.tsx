@@ -376,7 +376,7 @@ const MobileNavigationSheet = ({
             <X size={20} />
           </Button>
         </SheetHeader>
-        <SidebarNodes mobile />
+        <SidebarNodes mobile onNavigate={() => onOpenChange(false)} />
         <Tabs
           value={mobileTab}
           onValueChange={handleMobileTabChange}
