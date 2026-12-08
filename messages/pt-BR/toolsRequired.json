@@ -29,5 +29,6 @@
   "preflightFailedTitle": "Could not check agent tools",
   "preflightFailedDescription": "purplemux-improved could not verify the agent CLI installation. The current action was canceled.",
   "remoteAgentMissingTitle": "O Claude CLI não está instalado no nó remoto",
-  "remoteAgentMissingDescription": "Instale o Claude CLI no nó remoto e tente novamente. Esta instância não pode instalá-lo na máquina remota."
+  "remoteAgentMissingDescription": "Instale o Claude CLI no nó remoto e tente novamente. Esta instância não pode instalá-lo na máquina remota.",
+  "nodePreflightFailedDescription": "Não foi possível conectar ao nó remoto ao verificar as ferramentas do agente. Verifique o nó em Configurações → Nós remotos."
 }

@@ -213,3 +213,56 @@ AUTH_PASSWORD=<A 的登录口令> node .specs/v22/changes/remote-node-chaining/r
 过程中的返工：早期用“缺少本机字段”推断远程 payload，导致 `codex-environment-store` 与 `region-typography` 的既有用例失败；改为显式 `remote: true` 标记后，全量测试恢复通过。
 
 第三轮修复后的双实例实机验收和浏览器验收仍未执行。
+
+## PR 审查第四轮修复复验（2026-12-08）
+
+PR #109 上 2026-12-08 的复审提出 5 项 important 与 9 项 nit，全部核对并修复，明细见 [build.md](./build.md)。本轮基于合并了 `origin/main`（`85f6a757`）后的分支执行：
+
+| 检查 | 结果 |
+| --- | --- |
+| `pnpm tsc --noEmit` | 通过，退出码 0 |
+| `pnpm lint` | 通过；仅 Browserslist 数据过期提示 |
+| `pnpm build` | 通过：`dist/server.js` 1.56 MB |
+| `pnpm vitest run`（全量） | 通过：`Test Files 278 passed | 1 skipped (279)`，`Tests 2814 passed | 15 skipped (2829)`，退出码 0 |
+| 远程节点、布局与配置相关重点测试 | 通过：客户端、代理、协议、概览、首屏、locale、require-auth、页面壳、侧边栏、移动端导航共 20 个文件 |
+
+本轮新增的自动化覆盖：
+
+| 行为 | 测试 |
+| --- | --- |
+| `Connection` 命名头（`Connection: keep-alive, X-Trace` + `x-trace`）不转发到节点 | `remote-node-proxy.test.ts` |
+| 首屏数据按字段规范化：非法条目丢弃、`directories`/列表/`order` 规范化、`groups` 非数组与 `config` 非对象返回 `NODE_BAD_RESPONSE` | `remote-node-client.test.ts` |
+| 概览同一节点并发请求共享一次上游调用 | `remote-node-overview.test.ts` |
+| NAT64（`64:ff9b::...`）与 IPv4 转换（`::ffff:0:...`）元数据写法被拒绝 | `remote-node-protocol.test.ts` |
+| 次要页面远程投影：有活动节点时套用外观投影，Cookie 指向未知节点时回退本机 | `require-auth-config.test.ts`、`remote-node-page.test.ts`（`buildRemoteSecondaryConfig`） |
+| B 时钟落后的远程载荷仍被应用（豁免本机时间戳守卫） | `remote-node-locale.test.ts` |
+
+过程中的返工：`fetchPeerInitialData` 最初把非数组 `groups` 规范化为空列表，与“结构非法即拒绝”的约定不符，改为显式返回 `NODE_BAD_RESPONSE`；`isRecord` 原先放行数组，已收紧。
+
+未执行：本轮未重新运行双实例实机验收，也未做浏览器验收。跨标签广播的水合窗口行为、次要页面投影的实机表现、600 秒空闲超时对长报告端点的实际效果、移动端外部项过滤的视觉表现，目前只有单元测试与源码检查支撑。
+
+## 整体审查修复复验（2026-12-08）
+
+`/code-review max` 提出 15 项，核对后修复 14 项；WS 握手探测一项判定不成立（见 [build.md](./build.md)）。
+
+| 检查 | 结果 |
+| --- | --- |
+| `pnpm tsc --noEmit` | 通过，退出码 0 |
+| `pnpm lint` | 通过；仅 Browserslist 数据过期提示 |
+| `pnpm vitest run`（全量） | 第一次运行 `terminal-keys-ui` 有 1 个超时失败（该文件与本次改动无关，单独运行 18/18 通过）；复跑全绿：`Test Files 278 passed | 1 skipped (279)`，`Tests 2820 passed | 15 skipped (2835)`，退出码 0 |
+| 远程节点、配置与节点接口重点测试 | 通过：客户端、代理、协议、首屏、locale、require-auth、节点接口、WS 代理共 10 个文件、83 个用例 |
+
+本轮新增的自动化覆盖：
+
+| 行为 | 测试 |
+| --- | --- |
+| 元数据主机尾点（`metadata.google.internal.`、`169.254.169.254.`）被拒绝 | `remote-node-protocol.test.ts` |
+| `/api/keybindings` 为本机专属路径 | `remote-node-protocol.test.ts` |
+| 认证类 JSON 403 映射 `NODE_AUTH_FAILED`，非认证 JSON 403（`transcript-access-denied`）原样透传 | `remote-node-proxy.test.ts`、`remote-node-client.test.ts` |
+| 侧边栏项缺字段被丢弃、快捷提示缺 `prompt` 被丢弃 | `remote-node-client.test.ts` |
+| 远程载荷按节点时钟彼此排序，迟到的旧响应不回退；显式 `null` 清空主题 | `remote-node-locale.test.ts` |
+| SSR 远程配置带 `remote: true`，次要页面外观请求超时 1.5 秒 | `remote-node-page.test.ts` |
+| 次要页面下发 `activeRemoteNodeId` | `require-auth-config.test.ts` |
+| 删除响应返回 `wasActive` | `nodes.test.ts` |
+
+未覆盖：WS ping 超时与 1 MiB 转发背压只有源码检查支撑，没有自动化用例（需要可控的慢速/挂起对端）。双实例实机验收与浏览器验收仍未执行。

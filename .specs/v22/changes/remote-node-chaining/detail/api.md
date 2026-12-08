@@ -101,7 +101,7 @@ interface INodesOverview {
 
 - `local` 直接读本机工作区与 `StatusManager`，不发起 HTTP。
 - 远程节点并行请求 `GET {baseUrl}/api/nodes/self-overview`，单节点超时 1500ms，失败不影响其他节点。
-- 服务端缓存远程概览 3 秒；同一时刻最多一次刷新。
+- 服务端缓存远程概览 6 秒（不低于客户端 5 秒轮询间隔），成功与失败结果都进入缓存；同一节点的并发请求共享一次上游调用，不重复发起。
 - 客户端页面可见时每 5 秒刷新，隐藏时每 15 秒；失败保留节点但标记离线。
 
 ## 对等节点接口（B 提供）
@@ -124,8 +124,15 @@ interface INodesOverview {
 
 - 以 A 的本机公开配置为底（`toPublicConfig`，不含 `authPassword` / `authSecret`），再覆盖 B 的外观字段：`appTheme`、`terminalTheme`、`customCSS`、`regionTypography`、`fontSize`、`lineHeight`、`lineHeightCustom`、`terminalKeyBar`。
 - `locale`、`hasAuthPassword`、通知开关、编辑器、Agent 环境变量等保持 A 的本机值；B 的 `claudeEnvironment` / `codexEnvironment` 不得进入 A 的浏览器。
-- 运行期代理的 `/api/config` 响应与 `/api/sync` 中的 `config` 消息同样只返回上述外观字段，并带 `remote: true` 标记；客户端 hydrate 对带该标记的配置只应用外观字段，不能因同步消息覆盖 A 的本机配置。
+- 运行期代理的 `/api/config` 响应与 `/api/sync` 中的 `config` 消息同样只返回上述外观字段，并带 `remote: true` 标记；客户端 hydrate 对带该标记的配置只应用外观字段，不能因同步消息覆盖 A 的本机配置；带标记的载荷不参与本机时间戳守卫（B 的时钟与 A 独立，不能按 `updatedAt` 排序丢弃）。
+- 次要 SSR 页面（统计、报表、webview、工具检查等）没有各自的处理器提供远程配置时，`requireAuth` 的兜底逻辑同样检测 `pmux-node` Cookie 并套用“本机配置为底 + B 外观覆盖”的投影，避免硬刷新次要页面时外观回退到 A。该外观请求超时 1.5 秒，离线节点不得拖住页面导航。
+- SSR 下发的远程配置带 `remote: true` 标记，hydrate 在活动节点查询返回前就按远程处理，且不把节点时钟写入本机时间戳基线。
+- `requireAuth` 给不自带 `remoteNode` 的页面下发 `activeRemoteNodeId`（`pmux-node` Cookie 为 HttpOnly，客户端读不到），首帧的本机专属 UI 隐藏以此为准。
 - 离线回退同样使用 A 的本机公开配置，不伪造远程认证状态。
+
+远程首屏数据校验：
+
+- A 对 B 返回的首屏数据按字段规范化（`fetchPeerInitialData`）：`workspaces`/`groups` 必须是数组且条目含合法 `id`/`name`（非法条目丢弃、`directories` 规范化为字符串数组）、`activeWorkspaceId` 必须是字符串或 null、`sidebarWidth` 非法时取默认值，`quick-prompts` / `sidebar-items` 的列表与 `order` 规范化为数组；侧边栏项必须含字符串 `id`/`name`/`url`/`icon`，快捷提示必须含字符串 `id`/`name`/`prompt`，缺字段的条目丢弃。结构非法时抛出 `NODE_BAD_RESPONSE`，不让畸形载荷在渲染期崩溃。
 
 ## 代理路径判定
 
@@ -155,7 +162,8 @@ const LOCAL_ONLY_PREFIXES = [
 ];
 ```
 
-- `/api/config/locale`、`/api/tmux/reset`、`/api/preflight/local-runtime` 为精确匹配，不参与代理。
+- `/api/config/locale`、`/api/tmux/reset`、`/api/preflight/local-runtime`、`/api/keybindings` 为精确匹配，不参与代理。
+- `/api/keybindings` 是本机 UI 配置（与浏览器存储、locale 同类）；远程模式下快捷键的读取与修改必须落在 A，不能改写 B 的 `keybindings.json`。
 - `/api/codex/launch-args` 只由运行 Codex 的实例自身在回环地址上调用，其响应含该实例的 `codexEnvironment`，必须留在本机。
 - `/api/tmux/reset` 只重置 A 自身的 tmux，不能转发到 B（否则会销毁 B 上全部会话）。
 - `/api/preflight/local-runtime` 是 `/api/preflight/runtime` 的本机版本：工具检查页诊断的是提供该页的实例，而 Agent 启动前的检查仍走被代理的 `/api/preflight/runtime`（Agent 实际运行在 B 上）。
@@ -174,16 +182,16 @@ const LOCAL_ONLY_PREFIXES = [
 - 方法、请求体原样转发，流式传输，不在代理层整体缓冲。
 - 规范化请求路径并确认仍以 `/api/` 开头；拒绝路径穿越。
 - 响应流使用带错误回调的管道转发；B 中途断开时销毁浏览器侧响应并记录告警，不让流错误成为未捕获异常。
-- 删除：`host`、`cookie`、`x-pmux-token`、`connection`、`upgrade`、`keep-alive`、`transfer-encoding`、`te`、`trailer`、`proxy-*`。
+- 删除：`host`、`cookie`、`x-pmux-token`、`connection`、`upgrade`、`keep-alive`、`transfer-encoding`、`te`、`trailer`、`proxy-*`；`Connection` 头中点名的头部（如 `Connection: keep-alive, X-Trace` 中的 `X-Trace`）同样按逐跳头移除。
 - 设置：`x-pmux-token: <node.token>`；保留 `accept`、`content-type`、`content-length`、`range`、`if-none-match`、`if-modified-since`、`x-pmux-session`。
-- 连接超时 5 秒；响应阶段空闲超时 120 秒；上传不受整体 120 秒限制，但连接建立仍受 5 秒限制。
+- 连接超时 5 秒；响应阶段空闲超时 600 秒（统计日报、LLM 摘要等端点在完成前不输出字节，本机模式没有响应上限，过短的空闲超时会让远程模式独有地失败）；上传不受整体限制，但连接建立仍受 5 秒限制。
 
 响应：
 
 - 透传状态码、`content-type`、`content-length`、`cache-control`、`etag`、`last-modified`、`content-disposition`、`accept-ranges`、`content-range`。
 - 必须丢弃 `set-cookie`、`connection`、`keep-alive`、`transfer-encoding`、`te`、`trailer` 与 `www-authenticate`。
 - `301/302/303/307/308` 不转发给浏览器（否则可能绕开 A 直达 B），映射为 `NODE_BAD_RESPONSE`；`304` 正常透传。
-- `401` 与认证类 JSON `403` 映射为 A 生成的 `502` 与 `NODE_AUTH_FAILED`，避免客户端跳转登录。
+- `401` 与认证类 JSON `403`（响应体 `error` 为 `Unauthorized`/`Forbidden`，或 `code` 为 `NODE_AUTH_FAILED`）映射为 A 生成的 `502` 与 `NODE_AUTH_FAILED`，避免客户端跳转登录。B 的非认证 JSON `403`（如 `transcript-access-denied`、`Path not allowed`、`Cross-site request denied`）保持原状态码与消息原样透传，不误报为 token 失效。
 - B 的来源地址访问过滤器返回 `text/plain 403` 时映射为 `NODE_ACCESS_DENIED`，提示检查 B 的 `networkAccess`，不误报 token 失效。
 - 其他 B 响应原样透传，便于现有错误处理。
 - `/api/config` 的响应必须投影：`GET` 保留外观字段并加 `remote: true`；写操作保留 `{ ok, config }` 信封，只投影其中的 `config`。投影后的响应体上限 1 MiB，超限即中止上游并返回 `NODE_BAD_RESPONSE`。
@@ -208,6 +216,8 @@ const LOCAL_ONLY_PREFIXES = [
 - A↔B 关闭 `perMessageDeflate`，避免双重压缩与内存放大。
 - 依赖终端应用层 ACK 流控；不在代理层改写消息。
 - 上游握手期间缓存客户端消息，上限 64 条且累计不超过 8 MiB；超出时以 `node-backpressure` 关闭客户端并记录告警，不静默丢弃。
+- 建立后双向转发都检查对端 `bufferedAmount`，超过 1 MiB（与本机终端/同步/时间线/状态服务器的背压上限一致）即以 `node-backpressure` 关闭，避免慢客户端把整段输出堆在 A 的内存里。
+- 建立后每 30 秒向上游发 ping，一个周期内没有 pong 即以 `node-timeout` 关闭；挂起的远程进程或暂停的虚拟机不能让浏览器侧永远停在“已连接”。
 - 客户端对 `4001` 的处理区分传输故障与明确拒绝：`node-unreachable` / `node-timeout` / `node-closed` / `node-backpressure` / `node-error` 走既有重连阶梯，`node-auth-failed` / `node-access-denied` / `node-bad-response` 不重试。
 - 注册表中历史遗留的非法 header token 在构造上游 WebSocket 时被捕获，以 `node-bad-response` 结束，不得导致进程退出。
 
@@ -238,7 +248,7 @@ A 生成的错误统一返回：
 ## 安全约束
 
 - 节点 URL 由已登录管理员配置；仍拒绝 `file:`、`data:`、`ftp:` 等协议与 URL 内嵌凭据。
-- 拒绝云元数据地址：`169.254.169.254`、`metadata.google.internal`、AWS IPv6 元数据地址 `fd00:ec2::254`，以及 IPv4 映射写法（`[::ffff:169.254.169.254]`、`[::ffff:a9fe:a9fe]`）。其余局域网/回环地址允许，便于同机多实例调试。
+- 拒绝云元数据地址：`169.254.169.254`、`metadata.google.internal`、AWS IPv6 元数据地址 `fd00:ec2::254`，以及内嵌同一 IPv4 地址的写法——IPv4 映射（`[::ffff:169.254.169.254]`、`[::ffff:a9fe:a9fe]`）、IPv4 转换（`[::ffff:0:169.254.169.254]`）与 NAT64（`[64:ff9b::169.254.169.254]`、`[64:ff9b::a9fe:a9fe]`）。比较前去掉主机名末尾的点（`metadata.google.internal.` 与 `169.254.169.254.` 同样拒绝）。其余局域网/回环地址允许，便于同机多实例调试。
 - HTTPS 默认校验证书；首版不提供跳过校验开关。
 - `pmux-node` Cookie 不应被客户端 JavaScript 读取；客户端通过 `/api/nodes/active` 获取状态。
 - 本机 token 复制接口设置 `Cache-Control: no-store`，不写入日志。

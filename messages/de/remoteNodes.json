@@ -50,5 +50,5 @@
     "httpStatus": "Anfrage fehlgeschlagen (HTTP {status})",
     "accessDenied": "Remote-Knoten erlaubt diese Quelladresse nicht"
   },
-  "localOnlyNotice": "Dieser Abschnitt gilt nur für die lokale Instanz."
+  "deleted": "Node gelöscht"
 }

@@ -1,12 +1,15 @@
-import { fetchPeerInitialData, RemoteNodeClientError } from '@/lib/remote-node-client';
+import { fetchPeerConfig, fetchPeerInitialData, RemoteNodeClientError } from '@/lib/remote-node-client';
 import { getConfig } from '@/lib/config-store';
 import { toPublicConfig } from '@/lib/public-config';
 import { loadMessagesServer } from '@/lib/load-messages';
-import { nodeError, projectRemoteConfig, type INodeError, type IRemoteNode } from '@/lib/remote-node-protocol';
+import { createLogger } from '@/lib/logger';
+import { markRemoteConfig, nodeError, projectRemoteConfig, type INodeError, type IRemoteNode } from '@/lib/remote-node-protocol';
 import type { IWorkspaceInitialData } from '@/hooks/use-workspace-store';
 import type { IConfigInitialData } from '@/hooks/use-config-store';
 import type { IQuickPromptsData } from '@/lib/quick-prompts-store';
 import type { ISidebarItemsData } from '@/lib/sidebar-items-store';
+
+const log = createLogger('remote-node-page');
 
 export interface IRemotePageData {
   initialWorkspace: IWorkspaceInitialData;
@@ -43,7 +46,9 @@ const toRemoteError = (error: unknown): INodeError => {
 };
 
 const pickAppearance = (config: IConfigInitialData): IConfigInitialData =>
-  projectRemoteConfig(config) as IConfigInitialData;
+  // Marked so the client treats it as remote even before the active-node store
+  // hydrates; otherwise the local timestamp guard seeds on the node's clock.
+  markRemoteConfig(projectRemoteConfig(config)) as IConfigInitialData;
 
 const getLocalInitialConfig = async (): Promise<IConfigInitialData> => {
   const [config, { isBoundToLocalhostOnly }] = await Promise.all([
@@ -89,5 +94,21 @@ export const buildRemotePageData = async (node: IRemoteNode): Promise<IRemotePag
       messages,
       remoteError,
     };
+  }
+};
+
+// Secondary SSR pages only need the config hydration that `/` gets from
+// buildRemotePageData; their own handlers supply the workspace data. The fetch
+// stays short: an offline node must not stall every page navigation.
+const SECONDARY_CONFIG_TIMEOUT_MS = 1500;
+
+export const buildRemoteSecondaryConfig = async (node: IRemoteNode): Promise<IConfigInitialData> => {
+  const localConfig = await getLocalInitialConfig();
+  try {
+    const peerConfig = await fetchPeerConfig(node, { timeoutMs: SECONDARY_CONFIG_TIMEOUT_MS });
+    return { ...localConfig, ...pickAppearance(peerConfig), locale: localConfig.locale };
+  } catch (error) {
+    log.warn(`remote config fetch failed for node ${node.id}: ${error instanceof Error ? error.message : String(error)}`);
+    return localConfig;
   }
 };

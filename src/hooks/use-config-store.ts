@@ -150,6 +150,16 @@ const initialConfig = {
 let configSync: Promise<void> | null = null;
 let configUpdatedAt = '';
 
+/** @internal test hook — the baselines are module state shared across cases. */
+export const resetConfigHydrationBaselines = () => {
+  configUpdatedAt = '';
+  remoteConfigUpdatedAt = '';
+};
+// Remote payloads follow the active node's clock, independent of local writes,
+// but they must still be ordered against each other: a delayed GET /api/config
+// must not revert a newer /api/sync broadcast from the same node.
+let remoteConfigUpdatedAt = '';
+
 const useConfigStore = create<IConfigState>((set, get) => {
   const saveConfig = (updates: Record<string, unknown>) => {
     fetch('/api/config', {
@@ -245,14 +255,28 @@ const useConfigStore = create<IConfigState>((set, get) => {
   bindHostIsLocal: initialConfig.bindHostIsLocal,
 
   hydrate: (data) => {
-    if (data.updatedAt && configUpdatedAt && data.updatedAt <= configUpdatedAt) return;
-    configUpdatedAt = data.updatedAt ?? '';
-    const isRemote = useRemoteNodeStore.getState().activeNodeId !== null || data.remote === true;
+    // Remote-marked payloads follow the active node's clock; ordering their
+    // timestamps against local writes would permanently drop payloads whose
+    // node clock runs behind this machine's.
+    const isRemote = data.remote === true || useRemoteNodeStore.getState().activeNodeId !== null;
+    if (isRemote) {
+      if (data.updatedAt && remoteConfigUpdatedAt && data.updatedAt <= remoteConfigUpdatedAt) return;
+      if (data.updatedAt) remoteConfigUpdatedAt = data.updatedAt;
+    } else {
+      if (data.updatedAt && configUpdatedAt && data.updatedAt <= configUpdatedAt) return;
+      configUpdatedAt = data.updatedAt ?? '';
+      remoteConfigUpdatedAt = '';
+    }
     const current = get();
 
+    // A projected payload omits keys the node never set; only an explicit null
+    // clears the value. Non-remote payloads keep the previous nullish fallback.
+    const appearanceValue = <T,>(key: keyof IConfigInitialData, fallback: T): T =>
+      data[key] !== undefined ? (data[key] as T) : data.remote === true ? current[key as keyof IConfigState] as T : fallback;
+
     set({
-      appTheme: data.appTheme ?? (isRemote ? current.appTheme : null),
-      terminalTheme: data.terminalTheme ?? (isRemote ? current.terminalTheme : null),
+      appTheme: appearanceValue('appTheme', null),
+      terminalTheme: appearanceValue('terminalTheme', null),
       branchNameProvider: isRemote ? current.branchNameProvider : data.branchNameProvider === 'codex' ? 'codex' : 'claude',
       branchNamePrompt: isRemote ? current.branchNamePrompt : data.branchNamePrompt ?? DEFAULT_BRANCH_NAME_PROMPT,
       commitMessagePrompt: isRemote ? current.commitMessagePrompt : data.commitMessagePrompt ?? GIT_GENERATION_PROMPTS.commitMessagePrompt.defaultPrompt,
@@ -272,12 +296,12 @@ const useConfigStore = create<IConfigState>((set, get) => {
       toastPositionMobile: isRemote ? current.toastPositionMobile : data.toastPositionMobile ?? DEFAULT_TOAST_POSITION_MOBILE,
       hasAuthPassword: isRemote ? current.hasAuthPassword : data.hasAuthPassword ?? false,
       locale: isRemote ? current.locale : data.locale ?? 'en',
-      customCSS: data.customCSS ?? (isRemote ? current.customCSS : ''),
+      customCSS: appearanceValue('customCSS', ''),
       regionTypography: isValidRegionTypography(data.regionTypography) ? data.regionTypography : isRemote ? current.regionTypography : {},
-      fontSize: data.fontSize ?? (isRemote ? current.fontSize : 'normal'),
-      lineHeight: data.lineHeight ?? (isRemote ? current.lineHeight : 'normal'),
-      lineHeightCustom: data.lineHeightCustom ?? (isRemote ? current.lineHeightCustom : DEFAULT_LINE_HEIGHT),
-      terminalKeyBar: data.terminalKeyBar ?? (isRemote ? current.terminalKeyBar : 'auto'),
+      fontSize: appearanceValue('fontSize', 'normal'),
+      lineHeight: appearanceValue('lineHeight', 'normal'),
+      lineHeightCustom: appearanceValue('lineHeightCustom', DEFAULT_LINE_HEIGHT),
+      terminalKeyBar: appearanceValue('terminalKeyBar', 'auto'),
       systemResourcesEnabled: isRemote ? current.systemResourcesEnabled : data.systemResourcesEnabled ?? true,
       networkAccess: isRemote ? current.networkAccess : data.networkAccess ?? 'all',
       hostEnvLocked: isRemote ? current.hostEnvLocked : data.hostEnvLocked ?? get().hostEnvLocked,

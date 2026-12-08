@@ -82,7 +82,7 @@ A 汇总：ok / latency / version / apiVersion / hostname / error
 A 的页面每 5 秒（可见）/ 15 秒（隐藏）
   → GET /api/nodes/overview（本机端点）
   → A 读本机工作区与 StatusManager
-  → A 并行请求每个远程节点的 /api/nodes/self-overview（成功与失败均缓存 3 秒，1.5 秒超时）
+  → A 并行请求每个远程节点的 /api/nodes/self-overview（成功与失败均缓存 6 秒，同一节点并发共享一次请求，1.5 秒超时）
   → 返回 local + nodes[]
   → 侧边栏渲染各节点工作区与运行/等待计数
 ```
@@ -116,9 +116,9 @@ A 的 `activeWorkspaceId` 未被远程操作改写，返回后恢复原有活动
 | peer-info 响应畸形 | `NODE_INCOMPATIBLE` / `NODE_BAD_RESPONSE`；阻止切换，避免绕过版本门禁 |
 | HTTPS 证书无效 | 连接失败并提示使用有效证书或 Tailscale HTTPS；不提供跳过校验 |
 | B 在初始化中途宕机 | SSR 返回 `remoteError` 与空工作区；不展示 A 的工作区 |
-| 活动节点被删除 | 删除接口已清理 Cookie；删除活动节点的页面立即重载回到本机并提示，其他标签在下一次活动节点查询或重载时回到本机 |
+| 活动节点被删除 | 删除接口已清理 Cookie，并在响应中返回 `wasActive`；删除页面以该字段（而非客户端 Store）为准广播 `{nodeId: null}` 后立即重载回到本机并提示，其他标签收到广播后同样立即回到本机，不再等待下一次活动节点查询 |
 | 注册表暂时不可读 | 无法确认节点是否存在：保留 Cookie 并按本机渲染；读取恢复后继续使用原节点，不清理选择 |
-| 多标签并发切换 | `BroadcastChannel('pmux-node')` 广播目标节点；其他标签若不同则重载；已相同则忽略，避免循环 |
+| 多标签并发切换 | `BroadcastChannel('pmux-node')` 广播目标节点；其他标签若不同则重载；已相同则忽略，避免循环。活动节点查询尚未返回的标签不能比较 Store 值（此时仍为 null），广播先暂存、查询返回后再判定，避免加载中的远程标签吞掉“返回本机”广播后继续读写 B 的数据 |
 | 浏览器刷新/重连 | 终端、时间线沿用现有重连策略；Cookie 保持活动节点 |
 
 ## 版本演进

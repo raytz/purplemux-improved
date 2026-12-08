@@ -2,19 +2,20 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   fetchPeerInitialData: vi.fn(),
+  fetchPeerConfig: vi.fn(),
   getConfig: vi.fn(),
   loadMessagesServer: vi.fn(),
 }));
 
 vi.mock('@/lib/remote-node-client', async () => {
   const actual = await vi.importActual<typeof import('@/lib/remote-node-client')>('@/lib/remote-node-client');
-  return { ...actual, fetchPeerInitialData: mocks.fetchPeerInitialData };
+  return { ...actual, fetchPeerInitialData: mocks.fetchPeerInitialData, fetchPeerConfig: mocks.fetchPeerConfig };
 });
 vi.mock('@/lib/config-store', () => ({ getConfig: mocks.getConfig }));
 vi.mock('@/lib/load-messages', () => ({ loadMessagesServer: mocks.loadMessagesServer }));
 
 import { RemoteNodeClientError } from '@/lib/remote-node-client';
-import { buildRemotePageData } from '@/lib/remote-node-page';
+import { buildRemotePageData, buildRemoteSecondaryConfig } from '@/lib/remote-node-page';
 import type { IRemoteNode } from '@/lib/remote-node-protocol';
 
 const node: IRemoteNode = {
@@ -38,6 +39,7 @@ beforeEach(() => {
   mocks.getConfig.mockResolvedValue({ locale: 'en' });
   mocks.loadMessagesServer.mockResolvedValue({ common: {} });
   mocks.fetchPeerInitialData.mockResolvedValue(peer);
+  mocks.fetchPeerConfig.mockResolvedValue(peer.config);
 });
 
 describe('remote page data', () => {
@@ -46,7 +48,7 @@ describe('remote page data', () => {
 
     expect(mocks.loadMessagesServer).toHaveBeenCalledWith('en');
     expect(result.initialWorkspace).toEqual(peer.workspace);
-    expect(result.initialConfig).toMatchObject({ appTheme: 'dark', hasAuthPassword: false, locale: 'en' });
+    expect(result.initialConfig).toMatchObject({ appTheme: 'dark', hasAuthPassword: false, locale: 'en', remote: true });
     expect(result.remoteError).toBeNull();
   });
 
@@ -60,5 +62,25 @@ describe('remote page data', () => {
     expect(result.remoteError).toMatchObject({ code: 'NODE_UNREACHABLE' });
     expect(result.initialConfig).toMatchObject({ locale: 'en', hasAuthPassword: false });
     expect(result.initialWorkspace.workspaces).toEqual([]);
+  });
+});
+
+describe('secondary page remote config', () => {
+  it('overlays the node appearance on the local config', async () => {
+    const config = await buildRemoteSecondaryConfig(node);
+
+    expect(mocks.fetchPeerConfig).toHaveBeenCalledWith(node, { timeoutMs: 1500 });
+    expect(config).toMatchObject({ appTheme: 'dark', hasAuthPassword: false, locale: 'en', remote: true });
+  });
+
+  it('falls back to the local config when the node is unreachable', async () => {
+    mocks.fetchPeerConfig.mockRejectedValue(
+      new RemoteNodeClientError({ code: 'NODE_UNREACHABLE', message: 'down' }),
+    );
+
+    const config = await buildRemoteSecondaryConfig(node);
+
+    expect(config).toMatchObject({ locale: 'en', hasAuthPassword: false });
+    expect(config.appTheme).toBeUndefined();
   });
 });

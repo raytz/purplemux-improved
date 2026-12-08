@@ -50,5 +50,5 @@
     "httpStatus": "リクエストに失敗しました (HTTP {status})",
     "accessDenied": "リモートノードはこの送信元アドレスを許可していません"
   },
-  "localOnlyNotice": "この項目はローカルインスタンスにのみ適用されます。"
+  "deleted": "ノードを削除しました"
 }

@@ -29,5 +29,6 @@
   "preflightFailedTitle": "Could not check agent tools",
   "preflightFailedDescription": "purplemux-improved could not verify the agent CLI installation. The current action was canceled.",
   "remoteAgentMissingTitle": "リモートノードに Claude CLI がインストールされていません",
-  "remoteAgentMissingDescription": "リモートノードに Claude CLI をインストールしてから再試行してください。このインスタンスではリモートマシンにインストールできません。"
+  "remoteAgentMissingDescription": "リモートノードに Claude CLI をインストールしてから再試行してください。このインスタンスではリモートマシンにインストールできません。",
+  "nodePreflightFailedDescription": "エージェントツールの確認中にリモートノードへ接続できませんでした。設定の「リモートノード」でノードを確認してください。"
 }

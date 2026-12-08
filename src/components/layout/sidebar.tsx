@@ -55,7 +55,7 @@ const CheatSheetDialog = dynamic(
 );
 import { useSelectWorkspace } from '@/hooks/use-sidebar-actions';
 import useSidebarItems from '@/hooks/use-sidebar-items';
-import { useIsRemoteMode } from '@/hooks/use-remote-node-store';
+import { useIsRemoteModeStable } from '@/hooks/use-remote-node-context';
 import useWorkspaceLayouts from '@/hooks/use-workspace-layouts';
 import useWebviewStore from '@/hooks/use-webview-store';
 import IconRenderer from '@/components/features/settings/icon-renderer';
@@ -100,7 +100,7 @@ const Sidebar = () => {
   const sessionsBadge = attentionCount + busyCount;
   const selectWorkspace = useSelectWorkspace();
   const { items: sidebarItems } = useSidebarItems();
-  const isRemote = useIsRemoteMode();
+  const isRemote = useIsRemoteModeStable();
   // The webview layer is not mounted in remote mode, so an external item would
   // blank the content area without anything taking its place.
   const visibleSidebarItems = useMemo(

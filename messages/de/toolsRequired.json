@@ -29,5 +29,6 @@
   "preflightFailedTitle": "Could not check agent tools",
   "preflightFailedDescription": "purplemux-improved could not verify the agent CLI installation. The current action was canceled.",
   "remoteAgentMissingTitle": "Claude CLI ist auf dem Remote-Knoten nicht installiert",
-  "remoteAgentMissingDescription": "Installiere Claude CLI auf dem Remote-Knoten und versuche es erneut. Diese Instanz kann es nicht auf der Remote-Maschine installieren."
+  "remoteAgentMissingDescription": "Installiere Claude CLI auf dem Remote-Knoten und versuche es erneut. Diese Instanz kann es nicht auf der Remote-Maschine installieren.",
+  "nodePreflightFailedDescription": "Der Remote-Knoten war bei der Prüfung der Agent-Tools nicht erreichbar. Überprüfen Sie den Knoten unter Einstellungen → Remote-Knoten."
 }

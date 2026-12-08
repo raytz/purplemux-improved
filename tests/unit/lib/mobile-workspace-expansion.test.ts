@@ -37,6 +37,7 @@ vi.mock('@/hooks/use-tab-metadata-store', () => ({
   default: (select: (state: unknown) => unknown) => select({ metadata: {} }),
 }));
 vi.mock('@/hooks/use-sidebar-items', () => ({ default: () => ({ items: [] }) }));
+vi.mock('@/hooks/use-remote-node-context', () => ({ useIsRemoteModeStable: () => false }));
 vi.mock('@/hooks/use-touch-drag', () => ({ default: () => vi.fn() }));
 vi.mock('@/hooks/use-navigation-drag', () => ({ default: () => () => ({}) }));
 vi.mock('@/components/features/workspace/notification-sheet', () => ({

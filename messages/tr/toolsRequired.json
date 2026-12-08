@@ -29,5 +29,6 @@
   "preflightFailedTitle": "Could not check agent tools",
   "preflightFailedDescription": "purplemux-improved could not verify the agent CLI installation. The current action was canceled.",
   "remoteAgentMissingTitle": "Uzak düğümde Claude CLI kurulu değil",
-  "remoteAgentMissingDescription": "Uzak düğüme Claude CLI’yi kurup yeniden deneyin. Bu örnek uzak makineye kurulum yapamaz."
+  "remoteAgentMissingDescription": "Uzak düğüme Claude CLI’yi kurup yeniden deneyin. Bu örnek uzak makineye kurulum yapamaz.",
+  "nodePreflightFailedDescription": "Ajan araçları kontrol edilirken uzak düğüme ulaşılamadı. Düğümü Ayarlar → Uzak düğümler bölümünden kontrol edin."
 }

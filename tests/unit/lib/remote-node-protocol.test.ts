@@ -30,6 +30,11 @@ describe('remote node protocol', () => {
     expect(normalizeNodeBaseUrl('http://metadata.google.internal')).toBeNull();
     expect(normalizeNodeBaseUrl('http://[::ffff:169.254.169.254]')).toBeNull();
     expect(normalizeNodeBaseUrl('http://[::ffff:a9fe:a9fe]')).toBeNull();
+    expect(normalizeNodeBaseUrl('http://[::ffff:0:169.254.169.254]')).toBeNull();
+    expect(normalizeNodeBaseUrl('http://[64:ff9b::169.254.169.254]')).toBeNull();
+    expect(normalizeNodeBaseUrl('http://[64:ff9b::a9fe:a9fe]')).toBeNull();
+    expect(normalizeNodeBaseUrl('http://metadata.google.internal.:8022')).toBeNull();
+    expect(normalizeNodeBaseUrl('http://169.254.169.254.')).toBeNull();
     expect(normalizeNodeBaseUrl('http://[fd00:ec2::254]')).toBeNull();
     expect(normalizeNodeBaseUrl('http://[::1]:8022')).toBe('http://[::1]:8022');
   });
@@ -73,6 +78,7 @@ describe('remote node protocol', () => {
     expect(isLocalOnlyApiPath('/api/codex/launch-args')).toBe(true);
     expect(isLocalOnlyApiPath('/api/tmux/reset')).toBe(true);
     expect(isLocalOnlyApiPath('/api/preflight/local-runtime')).toBe(true);
+    expect(isLocalOnlyApiPath('/api/keybindings')).toBe(true);
     expect(isLocalOnlyApiPath('/api/workspace')).toBe(false);
     expect(isLocalOnlyApiPath('/api/config')).toBe(false);
   });

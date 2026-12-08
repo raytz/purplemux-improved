@@ -9,7 +9,7 @@ import useSync from '@/hooks/use-sync';
 import useGlobalShortcuts from '@/hooks/use-global-shortcuts';
 import useWebviewStore from '@/hooks/use-webview-store';
 import AppUpdateSettings from '@/components/features/settings/app-update-settings';
-import { useIsRemoteMode } from '@/hooks/use-remote-node-store';
+import { useIsRemoteModeStable } from '@/hooks/use-remote-node-context';
 
 const WebviewLayer = dynamic(() => import('@/components/layout/webview-layer'), { ssr: false });
 
@@ -32,7 +32,7 @@ const PageContent = ({ children }: { children: ReactNode }) => {
 const PageShell = ({ children }: IPageShellProps) => {
   useSync();
   useGlobalShortcuts();
-  const isRemote = useIsRemoteMode();
+  const isRemote = useIsRemoteModeStable();
 
   useLayoutEffect(() => {
     document.documentElement.classList.add('app-viewport-active');

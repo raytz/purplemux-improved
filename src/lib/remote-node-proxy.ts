@@ -16,12 +16,19 @@ import {
 const log = createLogger('remote-proxy');
 
 const CONNECT_TIMEOUT_MS = 5000;
-const RESPONSE_IDLE_TIMEOUT_MS = 120_000;
+// Long report/LLM endpoints stream no bytes until completion and would fail in
+// remote mode while succeeding locally; local mode has no response cap at all.
+const RESPONSE_IDLE_TIMEOUT_MS = 600_000;
 const WS_CONNECT_TIMEOUT_MS = 5000;
 const MAX_CLOSE_REASON_BYTES = 100;
 const MAX_PENDING_MESSAGES = 64;
 const MAX_PENDING_BYTES = 8 * 1024 * 1024;
+// The local terminal/sync/timeline/status servers cap buffered frames at 1 MiB;
+// the proxy has no way to pause the remote producer, so it closes instead.
+const WS_FORWARD_BUFFER_LIMIT = 1024 * 1024;
+const WS_PING_INTERVAL_MS = 30_000;
 const MAX_CONFIG_RESPONSE_BYTES = 1024 * 1024;
+const MAX_AUTH_BODY_BYTES = 64 * 1024;
 const NODE_FAILURE_CLOSE_CODE = 4001;
 
 const HOP_BY_HOP_HEADERS = new Set([
@@ -47,16 +54,33 @@ const sendNodeError = (res: ServerResponse, error: INodeError): void => {
   res.end(JSON.stringify({ error: error.message, code: error.code }));
 };
 
+// RFC 7230 §6.1: headers named in `Connection:` are hop-by-hop as well and must
+// not be forwarded — a non-browser client could otherwise smuggle headers
+// through the proxy next to the node token.
+const connectionNamedHeaders = (headers: IncomingMessage['headers']): Set<string> => {
+  const names = new Set<string>();
+  const values = headers['connection'];
+  const list = Array.isArray(values) ? values : values ? [values] : [];
+  for (const value of list) {
+    for (const token of value.split(',')) {
+      const name = token.trim().toLowerCase();
+      if (name) names.add(name);
+    }
+  }
+  return names;
+};
+
 const filterRequestHeaders = (
   headers: IncomingMessage['headers'],
   token: string,
 ): http.OutgoingHttpHeaders => {
+  const hopByHop = new Set([...HOP_BY_HOP_HEADERS, ...connectionNamedHeaders(headers)]);
   const result: http.OutgoingHttpHeaders = {};
   for (const [key, value] of Object.entries(headers)) {
     if (value === undefined) continue;
     const lower = key.toLowerCase();
     if (lower === 'host' || lower === 'cookie' || lower === 'x-pmux-token') continue;
-    if (HOP_BY_HOP_HEADERS.has(lower) || lower.startsWith('proxy-')) continue;
+    if (hopByHop.has(lower) || lower.startsWith('proxy-')) continue;
     result[key] = value;
   }
   result['x-pmux-token'] = token;
@@ -80,6 +104,18 @@ const isTimeoutMessage = (message: string): boolean => message.includes('timeout
 const isAccessFilterRejection = (response: http.IncomingMessage): boolean =>
   response.statusCode === 403
   && String(response.headers['content-type'] ?? '').startsWith('text/plain');
+
+// B uses JSON 403 for non-auth failures too (transcript permissions, path
+// checks, cross-site guards). Only an explicit auth failure may become
+// NODE_AUTH_FAILED; everything else keeps its real status and message.
+const isAuthFailureBody = (body: string): boolean => {
+  try {
+    const parsed = JSON.parse(body) as { error?: unknown; code?: unknown };
+    return parsed.error === 'Unauthorized' || parsed.error === 'Forbidden' || parsed.code === 'NODE_AUTH_FAILED';
+  } catch {
+    return false;
+  }
+};
 
 const requestHostname = (url: URL): string =>
   url.hostname.startsWith('[') && url.hostname.endsWith(']')
@@ -222,9 +258,25 @@ export const proxyRemoteHttp = (
       return;
     }
     if (proxyRes.statusCode === 401 || proxyRes.statusCode === 403) {
-      proxyRes.resume();
-      log.warn(`auth failed for node ${node.id} ${target.pathname}`);
-      sendNodeError(res, nodeError('NODE_AUTH_FAILED', 'Remote node rejected the token'));
+      const chunks: Buffer[] = [];
+      let size = 0;
+      proxyRes.on('data', (chunk: Buffer) => {
+        size += chunk.length;
+        if (size <= MAX_AUTH_BODY_BYTES) chunks.push(chunk);
+      });
+      proxyRes.on('end', () => {
+        if (proxyRes.statusCode === 401 || isAuthFailureBody(Buffer.concat(chunks).toString('utf8'))) {
+          log.warn(`auth failed for node ${node.id} ${target.pathname}`);
+          sendNodeError(res, nodeError('NODE_AUTH_FAILED', 'Remote node rejected the token'));
+          return;
+        }
+        applyResponseHeaders(proxyRes, res);
+        res.writeHead(proxyRes.statusCode ?? 403);
+        res.end(Buffer.concat(chunks));
+      });
+      proxyRes.on('error', () => {
+        if (!res.destroyed) res.destroy();
+      });
       return;
     }
     if (proxyRes.statusCode && proxyRes.statusCode >= 300 && proxyRes.statusCode < 400 && proxyRes.statusCode !== 304) {
@@ -308,10 +360,13 @@ export const proxyRemoteWebSocket = (
     const pending: Array<{ data: WebSocket.RawData; isBinary: boolean }> = [];
     let pendingBytes = 0;
     const connectTimer: { current: ReturnType<typeof setTimeout> | undefined } = { current: undefined };
+    const pingTimer: { current: ReturnType<typeof setInterval> | undefined } = { current: undefined };
+    let remoteAlive = true;
     const finish = (code: number, reason: string) => {
       if (closed) return;
       closed = true;
       clearTimeout(connectTimer.current);
+      clearInterval(pingTimer.current);
       pending.length = 0;
       pendingBytes = 0;
       if (client.readyState === WebSocket.OPEN) {
@@ -344,10 +399,28 @@ export const proxyRemoteWebSocket = (
       for (const item of pending.splice(0)) {
         remote.send(item.data, { binary: item.isBinary });
       }
-      remote.on('message', (data, isBinary) => {
-        if (client.readyState === WebSocket.OPEN) {
-          client.send(projectSyncMessage(data, isBinary), { binary: isBinary });
+      // A hung remote (process stopped, VM paused) keeps the TCP socket open and
+      // would freeze the browser side forever; a missed pong closes it.
+      remote.on('pong', () => { remoteAlive = true; });
+      pingTimer.current = setInterval(() => {
+        if (!remoteAlive) {
+          log.warn(`websocket ping timeout for node ${node.id} ${target.pathname}`);
+          remote.terminate();
+          finish(NODE_FAILURE_CLOSE_CODE, 'node-timeout');
+          return;
         }
+        remoteAlive = false;
+        remote.ping();
+      }, WS_PING_INTERVAL_MS);
+      remote.on('message', (data, isBinary) => {
+        if (client.readyState !== WebSocket.OPEN) return;
+        if (client.bufferedAmount > WS_FORWARD_BUFFER_LIMIT) {
+          log.warn(`websocket client backpressure for node ${node.id} ${target.pathname}`);
+          remote.terminate();
+          finish(NODE_FAILURE_CLOSE_CODE, 'node-backpressure');
+          return;
+        }
+        client.send(projectSyncMessage(data, isBinary), { binary: isBinary });
       });
     });
 
@@ -362,6 +435,7 @@ export const proxyRemoteWebSocket = (
 
     remote.on('close', (code, reason) => {
       clearTimeout(connectTimer.current);
+      clearInterval(pingTimer.current);
       if (closed) return;
       closed = true;
       const text = closeReason(reason);
@@ -374,6 +448,7 @@ export const proxyRemoteWebSocket = (
 
     remote.on('error', (error) => {
       clearTimeout(connectTimer.current);
+      clearInterval(pingTimer.current);
       log.warn(`websocket error for node ${node.id} ${target.pathname}: ${error.message}`);
       if (!closed) {
         closed = true;
@@ -384,6 +459,12 @@ export const proxyRemoteWebSocket = (
 
     client.on('message', (data, isBinary) => {
       if (remote.readyState === WebSocket.OPEN) {
+        if (remote.bufferedAmount > WS_FORWARD_BUFFER_LIMIT) {
+          log.warn(`websocket upstream backpressure for node ${node.id} ${target.pathname}`);
+          remote.terminate();
+          finish(NODE_FAILURE_CLOSE_CODE, 'node-backpressure');
+          return;
+        }
         remote.send(data, { binary: isBinary });
       } else if (remote.readyState === WebSocket.CONNECTING) {
         const size = Array.isArray(data)
@@ -402,6 +483,7 @@ export const proxyRemoteWebSocket = (
 
     client.on('close', (code, reason) => {
       clearTimeout(connectTimer.current);
+      clearInterval(pingTimer.current);
       if (remote.readyState === WebSocket.OPEN || remote.readyState === WebSocket.CONNECTING) {
         remote.close(safeCloseCode(code), closeReason(reason));
       } else {
@@ -411,6 +493,7 @@ export const proxyRemoteWebSocket = (
 
     client.on('error', () => {
       clearTimeout(connectTimer.current);
+      clearInterval(pingTimer.current);
       remote.terminate();
     });
   });

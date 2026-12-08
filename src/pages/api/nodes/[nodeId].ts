@@ -34,10 +34,11 @@ const handler = async (req: NextApiRequest, res: NextApiResponse) => {
       const error = nodeError('NODE_NOT_FOUND', 'Remote node not found');
       return res.status(NODE_ERROR_STATUS[error.code]).json({ error: error.message, code: error.code });
     }
-    if (getRequestNodeId(req) === nodeId) {
+    const wasActive = getRequestNodeId(req) === nodeId;
+    if (wasActive) {
       res.setHeader('Set-Cookie', buildNodeCookie(null, isSecureRequest(req)));
     }
-    return res.status(200).json({ ok: true });
+    return res.status(200).json({ ok: true, wasActive });
   }
 
   res.setHeader('Allow', 'PATCH, DELETE');

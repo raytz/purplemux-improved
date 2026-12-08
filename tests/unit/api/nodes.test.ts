@@ -157,6 +157,7 @@ describe('node api', () => {
   it('deletes a node', async () => {
     const response = await fetch(`${origin}/api/nodes/node_abcdefgh1234`, { method: 'DELETE' });
     expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ ok: true, wasActive: false });
     expect(mocks.deleteRemoteNode).toHaveBeenCalledWith('node_abcdefgh1234');
   });
 

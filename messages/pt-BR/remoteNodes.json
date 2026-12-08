@@ -50,5 +50,5 @@
     "httpStatus": "Falha na solicitação (HTTP {status})",
     "accessDenied": "O nó remoto não permite este endereço de origem"
   },
-  "localOnlyNotice": "Esta seção se aplica apenas à instância local."
+  "deleted": "Nó excluído"
 }

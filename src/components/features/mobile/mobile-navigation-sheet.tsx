@@ -18,6 +18,7 @@ import ClaudeCodeIcon from '@/components/icons/claude-code-icon';
 import OpenAIIcon from '@/components/icons/openai-icon';
 import { useRouter } from 'next/router';
 import useSidebarItems from '@/hooks/use-sidebar-items';
+import { useIsRemoteModeStable } from '@/hooks/use-remote-node-context';
 import useWorkspaceStore from '@/hooks/use-workspace-store';
 import { useSelectWorkspace } from '@/hooks/use-sidebar-actions';
 import IconRenderer from '@/components/features/settings/icon-renderer';
@@ -122,6 +123,13 @@ const MobileNavigationSheet = ({
   });
   const metadata = useTabMetadataStore((s) => s.metadata);
   const { items: sidebarItems } = useSidebarItems();
+  // The webview layer is not mounted in remote mode, so an external item would
+  // blank the content area without anything taking its place.
+  const isRemote = useIsRemoteModeStable();
+  const visibleSidebarItems = useMemo(
+    () => sidebarItems.filter((item) => !(isRemote && (item.url.startsWith('http://') || item.url.startsWith('https://')))),
+    [sidebarItems, isRemote],
+  );
 
   const handleToggleGroup = useCallback((groupId: string) => {
     useWorkspaceStore.getState().toggleGroupCollapsed(groupId);
@@ -467,7 +475,7 @@ const MobileNavigationSheet = ({
           )}
           <SidebarRateLimits />
           <div className="flex flex-wrap items-center gap-1 px-3 py-1">
-            {sidebarItems.map((item) => {
+            {visibleSidebarItems.map((item) => {
               const isExternal = item.url.startsWith('http://') || item.url.startsWith('https://');
               const navPath = isExternal ? `/webview?url=${encodeURIComponent(item.url)}` : item.url;
               return (

@@ -174,7 +174,7 @@ const useTerminalWebSocket = ({
             ? event.reason
             : 'node-error';
           setDisconnectReason(reason as TDisconnectReason);
-          if (!TRANSIENT_NODE_REASONS.has(event.reason)) {
+          if (!TRANSIENT_NODE_REASONS.has(reason)) {
             setStatus('disconnected');
             return;
           }

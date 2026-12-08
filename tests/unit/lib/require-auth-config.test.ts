@@ -5,21 +5,31 @@ import { getServerSideProps as statsProps } from '@/pages/stats';
 import { getServerSideProps as reportsProps } from '@/pages/reports';
 import { getServerSideProps as webviewProps } from '@/pages/webview';
 
-const mocks = vi.hoisted(() => ({ verify: vi.fn(), preflight: vi.fn(), getConfig: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  verify: vi.fn(),
+  preflight: vi.fn(),
+  getConfig: vi.fn(),
+  lookupRemoteNode: vi.fn(),
+  buildRemoteSecondaryConfig: vi.fn(),
+}));
 vi.mock('@/lib/auth', () => ({ SESSION_COOKIE: 'session', verifySessionToken: mocks.verify }));
 vi.mock('@/lib/preflight', () => ({ getCachedPreflightStatus: mocks.preflight }));
 vi.mock('@/lib/config-store', () => ({ getConfig: mocks.getConfig }));
 vi.mock('@/lib/access-filter', () => ({ isBoundToLocalhostOnly: () => true }));
 vi.mock('@/lib/load-messages', () => ({ loadMessagesServer: async () => ({ header: {} }) }));
+vi.mock('@/lib/remote-nodes', () => ({ lookupRemoteNode: mocks.lookupRemoteNode }));
+vi.mock('@/lib/remote-node-page', () => ({ buildRemoteSecondaryConfig: mocks.buildRemoteSecondaryConfig }));
 vi.mock('@/components/layout/page-shell', () => ({ getPageShellWithTitlebarLayout: vi.fn() }));
 
-const context = (url = '/stats') => ({ req: { cookies: { session: 'valid' }, headers: {} }, resolvedUrl: url }) as unknown as GetServerSidePropsContext;
+const context = (url = '/stats', cookies: Record<string, string> = { session: 'valid' }) =>
+  ({ req: { cookies, headers: {} }, resolvedUrl: url }) as unknown as GetServerSidePropsContext;
 const saved = { updatedAt: '2026-10-21T00:00:00Z', systemResourcesEnabled: false, locale: 'zh-CN', authSecret: 'secret', authPassword: 'hash' };
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.verify.mockResolvedValue({});
   mocks.preflight.mockResolvedValue({ tmux: { installed: true, compatible: true }, git: { installed: true } });
   mocks.getConfig.mockResolvedValue(saved);
+  mocks.lookupRemoteNode.mockResolvedValue({ node: null });
 });
 
 describe('authenticated page configuration', () => {
@@ -57,5 +67,23 @@ describe('authenticated page configuration', () => {
   it.each([{ redirect: { destination: '/', permanent: false } }, { notFound: true as const }])('does not add configuration to non-page results: %j', async (result) => {
     expect(await requireAuth(context(), async () => result)).toBe(result);
     expect(mocks.getConfig).not.toHaveBeenCalled();
+  });
+  it('projects the active node config on secondary pages', async () => {
+    mocks.lookupRemoteNode.mockResolvedValue({
+      node: { id: 'node_abcdefgh1234', name: 'Home', baseUrl: 'http://10.0.0.2:8022', token: 'tok', createdAt: '', updatedAt: '' },
+    });
+    mocks.buildRemoteSecondaryConfig.mockResolvedValue({ locale: 'en', appTheme: 'remote-theme' });
+
+    const result = await requireAuth(context('/stats', { session: 'valid', 'pmux-node': 'node_abcdefgh1234' }));
+
+    expect(mocks.buildRemoteSecondaryConfig).toHaveBeenCalled();
+    expect(result).toMatchObject({ props: { initialConfig: { appTheme: 'remote-theme', locale: 'en' }, activeRemoteNodeId: 'node_abcdefgh1234' } });
+    expect(mocks.getConfig).not.toHaveBeenCalled();
+  });
+  it('uses the local config when the node cookie points at an unknown node', async () => {
+    const result = await requireAuth(context('/stats', { session: 'valid', 'pmux-node': 'node_missing00000' }));
+
+    expect(mocks.buildRemoteSecondaryConfig).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ props: { initialConfig: { locale: 'zh-CN', systemResourcesEnabled: false } } });
   });
 });

@@ -12,15 +12,24 @@ import {
   type IRemoteNode,
 } from '@/lib/remote-node-protocol';
 
-const OVERVIEW_CACHE_MS = 3000;
+// At or above the browser's 5s poll interval so consecutive polls are served
+// from cache, including the failure entries that keep offline nodes from
+// timing out every poll (spec §6).
+const OVERVIEW_CACHE_MS = 6000;
 
 const g = globalThis as unknown as {
   __ptRemoteOverviewCache?: Map<string, { at: number; summary: INodeSummary }>;
+  __ptRemoteOverviewInflight?: Map<string, Promise<INodeSummary>>;
 };
 
 const cache = (): Map<string, { at: number; summary: INodeSummary }> => {
   if (!g.__ptRemoteOverviewCache) g.__ptRemoteOverviewCache = new Map();
   return g.__ptRemoteOverviewCache;
+};
+
+const inflight = (): Map<string, Promise<INodeSummary>> => {
+  if (!g.__ptRemoteOverviewInflight) g.__ptRemoteOverviewInflight = new Map();
+  return g.__ptRemoteOverviewInflight;
 };
 
 export const getLocalNodeSummary = async (): Promise<INodeSummary> => {
@@ -54,33 +63,43 @@ export const getRemoteNodeSummary = async (node: IRemoteNode): Promise<INodeSumm
   const cached = cache().get(node.id);
   if (cached && Date.now() - cached.at < OVERVIEW_CACHE_MS) return cached.summary;
 
-  try {
-    const summary = await fetchPeerOverview(node);
-    cache().set(node.id, { at: Date.now(), summary });
-    return summary;
-  } catch (error) {
-    const code = error instanceof Error && 'code' in error && typeof error.code === 'string'
-      ? error.code
-      : 'NODE_UNREACHABLE';
-    const normalized = nodeError(
-      code === 'NODE_TIMEOUT' || code === 'NODE_AUTH_FAILED' || code === 'NODE_ACCESS_DENIED'
-        || code === 'NODE_INCOMPATIBLE' || code === 'NODE_BAD_RESPONSE'
-        ? code
-        : 'NODE_UNREACHABLE',
-      error instanceof Error ? error.message : 'Remote node is unreachable',
-    );
-    const summary: INodeSummary = {
-      id: node.id,
-      name: node.name,
-      online: false,
-      workspaces: [],
-      groups: [],
-      counts: { busy: 0, waiting: 0 },
-      error: normalized,
-    };
-    cache().set(node.id, { at: Date.now(), summary });
-    return summary;
-  }
+  const pending = inflight();
+  const running = pending.get(node.id);
+  if (running) return running;
+
+  const promise = (async (): Promise<INodeSummary> => {
+    try {
+      const summary = await fetchPeerOverview(node);
+      cache().set(node.id, { at: Date.now(), summary });
+      return summary;
+    } catch (error) {
+      const code = error instanceof Error && 'code' in error && typeof error.code === 'string'
+        ? error.code
+        : 'NODE_UNREACHABLE';
+      const normalized = nodeError(
+        code === 'NODE_TIMEOUT' || code === 'NODE_AUTH_FAILED' || code === 'NODE_ACCESS_DENIED'
+          || code === 'NODE_INCOMPATIBLE' || code === 'NODE_BAD_RESPONSE'
+          ? code
+          : 'NODE_UNREACHABLE',
+        error instanceof Error ? error.message : 'Remote node is unreachable',
+      );
+      const summary: INodeSummary = {
+        id: node.id,
+        name: node.name,
+        online: false,
+        workspaces: [],
+        groups: [],
+        counts: { busy: 0, waiting: 0 },
+        error: normalized,
+      };
+      cache().set(node.id, { at: Date.now(), summary });
+      return summary;
+    } finally {
+      pending.delete(node.id);
+    }
+  })();
+  pending.set(node.id, promise);
+  return promise;
 };
 
 export const getNodesOverview = async (): Promise<INodesOverview> => {

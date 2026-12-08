@@ -29,5 +29,6 @@
   "preflightFailedTitle": "Could not check agent tools",
   "preflightFailedDescription": "purplemux-improved could not verify the agent CLI installation. The current action was canceled.",
   "remoteAgentMissingTitle": "遠端節點未安裝 Claude CLI",
-  "remoteAgentMissingDescription": "請在遠端節點上安裝 Claude CLI 後重試。本實例無法為遠端機器安裝。"
+  "remoteAgentMissingDescription": "請在遠端節點上安裝 Claude CLI 後重試。本實例無法為遠端機器安裝。",
+  "nodePreflightFailedDescription": "檢查 Agent 工具時無法連線遠端節點。請在設定的「遠端節點」中檢查該節點。"
 }

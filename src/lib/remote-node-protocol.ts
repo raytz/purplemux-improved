@@ -202,18 +202,25 @@ const parseIPv6Groups = (value: string): number[] | null => {
   return [...head, ...Array(missing).fill(0), ...tail];
 };
 
-// `http://[::ffff:169.254.169.254]` and `http://[::ffff:a9fe:a9fe]` reach the
-// same endpoint as the blocked IPv4 metadata address.
+// The mapped spellings `::ffff:169.254.169.254` / `::ffff:a9fe:a9fe`,
+// `::ffff:0:169.254.169.254` (IPv4-translated) and `64:ff9b::169.254.169.254`
+// (NAT64) all reach the same endpoint as the blocked IPv4 metadata address.
 const mappedIPv4Address = (host: string): string | null => {
   const groups = parseIPv6Groups(host);
   if (!groups) return null;
   const isMapped = groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff;
-  if (!isMapped) return null;
+  const isTranslated = groups.slice(0, 4).every((group) => group === 0)
+    && groups[4] === 0xffff && groups[5] === 0;
+  const isNat64 = groups[0] === 0x64 && groups[1] === 0xff9b
+    && groups.slice(2, 6).every((group) => group === 0);
+  if (!isMapped && !isTranslated && !isNat64) return null;
   return `${groups[6] >> 8}.${groups[6] & 0xff}.${groups[7] >> 8}.${groups[7] & 0xff}`;
 };
 
 const isBlockedNodeHost = (hostname: string): boolean => {
-  const host = hostname.toLowerCase().replace(/^\[/, '').replace(/\]$/, '');
+  // `new URL()` keeps a trailing dot on FQDNs (`metadata.google.internal.`), so
+  // the blocklist comparison must strip it first.
+  const host = hostname.toLowerCase().replace(/^\[/, '').replace(/\]$/, '').replace(/\.+$/, '');
   if (BLOCKED_NODE_HOSTS.has(host)) return true;
   const mapped = mappedIPv4Address(host);
   return mapped !== null && BLOCKED_NODE_HOSTS.has(mapped);
@@ -252,6 +259,9 @@ const LOCAL_ONLY_API_EXACT = new Set([
   '/api/config/locale',
   '/api/tmux/reset',
   '/api/preflight/local-runtime',
+  // Keybindings are per-machine UI configuration, like browser storage and the
+  // locale endpoint; editing them must change A, not the remote node.
+  '/api/keybindings',
   // Read by the Codex launcher on the instance that runs the agent; the response
   // contains that instance's codexEnvironment and must never reach A's browser.
   '/api/codex/launch-args',

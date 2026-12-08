@@ -184,6 +184,53 @@
 
 新增测试：`terminal-node-close`（瞬时故障重连、token 被拒不重连）、`remote-node-protocol`（元数据 IPv6 写法、新增本机专属路径）、`remote-node-proxy`（写操作信封、proxy 头丢弃）。
 
+## PR 审查第四轮修复（2026-12-08）
+
+PR #109 上 2026-12-08 的复审提出 5 项 important 与 9 项 nit，全部核对并处理：
+
+| 问题 | 修复 |
+| --- | --- |
+| 活动节点查询未返回时，标签收到“返回本机”广播会因 Store 仍为 null 而吞掉广播，继续渲染并写入 B | 广播先暂存，活动节点查询返回后再判定是否重载；Store 增加 `loaded` 标记 |
+| 删除活动节点只刷新本标签，其他标签要等 30 秒轮询才知道 | 删除成功后广播 `{nodeId: null}`，其他标签立即回到本机 |
+| hydrate 守卫把 B 的 `updatedAt` 与 A 的写入时间排序，B 时钟落后时外观永不生效 | 带 `remote: true` 标记的载荷豁免时间戳守卫，也不更新本机基线 |
+| 次要 SSR 页面（stats/reports/webview 等）兜底配置仍是 A 的完整本机配置，硬刷新后外观回退 | `requireAuth` 兜底检测 `pmux-node` Cookie，存在活动节点时套用“本机为底 + B 外观覆盖”投影（新增 `buildRemoteSecondaryConfig` + `fetchPeerConfig`） |
+| 代理响应空闲超时 120 秒，长报告/LLM 端点在远程模式独有地 504 | 空闲超时上限提高到 600 秒，注释说明本机模式没有响应上限 |
+| 概览缓存 3 秒小于 5 秒轮询间隔，缓存永远不命中且并发请求重复打上游 | 缓存 6 秒，同一节点并发请求共享 in-flight Promise（`globalThis.__ptRemoteOverviewInflight`） |
+| `fetchPeerInitialData` 只做浅校验就强转类型，畸形载荷在渲染期崩溃 | 按字段规范化：条目须有 `id`/`name`（非法丢弃）、`directories`/列表/`order` 规范化、`groups` 非数组直接 `NODE_BAD_RESPONSE`；`isRecord` 不再放行数组 |
+| preflight 失败丢弃节点错误码，节点不可达被当成“本机工具缺失” | 读取响应中的 `code`，按错误码显示远程节点专用提示（新增 `nodePreflightFailedDescription` 文案） |
+| 元数据黑名单可被 IPv4 转换（`::ffff:0:...`）与 NAT64（`64:ff9b::...`）写法绕过 | `mappedIPv4Address` 解码三种内嵌 IPv4 写法后再查黑名单 |
+| 删除节点复用“Saved.” toast，易误读为保存成功 | 新增 `deleted` 文案（11 个语言），删除成功改用它 |
+| NotificationTab 的 `localOnlyNotice` 横幅不可达，11 份语言键为死键 | 移除横幅与全部 `localOnlyNotice` 键；通知分区在远程模式下继续整体隐藏（规格 §7 允许隐藏） |
+| 本机专属 UI 的隐藏依赖异步 Store 水合，远程首帧闪现 AppUpdate/Webview/外部项 | 新增 `use-remote-node-context`：`_app` 用页面 `remoteNode` prop 提供 SSR 值，`useIsRemoteModeStable` 首帧即正确；接入 PageShell、侧边栏与移动端导航（移动端补上外部项过滤） |
+| 重试判定读原始 `event.reason` 而非归一化后的 `reason`，未知原因被当作永久故障 | 改为检查归一化值 |
+| `Connection` 头点名的头部未剥离，非浏览器客户端可夹带头穿透代理 | `filterRequestHeaders` 解析 `Connection` 令牌并一并移除 |
+
+测试配套：`remote-node-client`（首屏数据规范化与拒绝）、`remote-node-proxy`（`Connection` 命名头丢弃）、`remote-node-protocol`（NAT64/IPv4 转换写法）、`remote-node-overview`（并发去重）、`remote-node-page`（`buildRemoteSecondaryConfig`）、`require-auth-config`（次要页面远程投影、未知 Cookie 回退本机）、`remote-node-locale`（落后时钟的远程载荷仍生效）；`mobile-workspace-expansion` 补 `use-remote-node-context` mock。
+
+## 整体审查修复（2026-12-08）
+
+`/code-review max` 提出 15 项，核对后修复 14 项；“切换/测试连接只验证 HTTP 可达，WS 被反代剥离时节点仍显示在线”一项判定不成立：规格 §5 明确节点不可达时允许切换以展示离线页，且 nginx 剥离 `Upgrade` 时握手返回 400（映射 `node-bad-response`，不重试）而非 401，不会误报为 token 失效。
+
+| 问题 | 修复 |
+| --- | --- |
+| 元数据主机加尾点（`metadata.google.internal.`）绕过黑名单 | `isBlockedNodeHost` 比较前去掉末尾的点 |
+| `/api/keybindings` 被代理，远程模式下改的是 B 的快捷键 | 归为本机专属路径 |
+| 远程侧边栏项缺 `url` 时 `startsWith` 崩溃整个壳 | 规范化时要求字符串 `id`/`name`/`url`/`icon`，缺字段条目丢弃；快捷提示同样校验 `prompt` |
+| 建立后的 WS 没有存活检测，挂起的远程进程让浏览器永远停在“已连接” | 每 30 秒 ping，一个周期无 pong 即以 `node-timeout` 关闭 |
+| 转发帧不看 `bufferedAmount`，慢客户端把输出堆在 A 的内存里 | 任一侧缓冲超过 1 MiB 即以 `node-backpressure` 关闭（与本机服务器上限一致） |
+| 次要页面的外观请求用 5 秒超时，离线节点拖住每次导航 | 超时降到 1.5 秒，失败回退本机外观 |
+| 远程载荷彼此之间不排序，迟到的旧响应回退新的同步消息 | 远程载荷按节点时钟彼此排序，只豁免与本机写入时间的比较；回到本机时清空远程基线 |
+| SSR 远程配置不带 `remote: true`，hydrate 用节点时钟播种本机基线 | SSR 投影改用 `markRemoteConfig` |
+| `selectRemoteNode` 的去重在 Store 未加载时把“返回本机”当成空操作 | 只在 `loaded` 时去重 |
+| 删除活动节点以客户端 Store 判定，查询未返回时不广播 | `DELETE` 响应返回 `wasActive`，客户端以它为准 |
+| 只有首页声明 `remoteNode`，次要页面首帧闪现本机专属 UI | `requireAuth` 下发 `activeRemoteNodeId`，`_app` 以此提供 SSR 上下文 |
+| 所有 JSON 403 都被改写成 `NODE_AUTH_FAILED`，转录权限等真实错误被掩盖 | 只有 `error` 为 `Unauthorized`/`Forbidden` 的 403 映射为认证失败，其余原样透传（HTTP 代理与 peer 客户端都改） |
+| 显式 `null` 外观字段在运行期被当成“保持旧值”，与整页重载不一致 | 投影载荷按字段存在性取值：`null` 清空，缺省保持当前值 |
+
+测试配套：`remote-node-protocol`（尾点、`/api/keybindings`）、`remote-node-proxy`（认证 403 与非认证 403 分流）、`remote-node-client`（同上，外加侧边栏项/快捷提示字段校验）、`remote-node-locale`（远程载荷彼此排序、显式 null 清空）、`remote-node-page`（SSR 标记与 1.5 秒超时）、`require-auth-config`（`activeRemoteNodeId`）、`nodes`（`wasActive`）。
+
+过程中的返工：第一次把“字段存在”写成 `key in data`，投影载荷缺省的外观字段会把当前值清空成默认值；改为 `!== undefined` 判定后，缺省保持当前值、显式 null 清空。
+
 ## 未完成项
 
 - 浏览器 UI 验收（侧边栏聚合与跳转、多标签一致性、本机能力隐藏、xterm 终端交互与重连）尚未执行；双实例 API/SSR/WS 实机验收已于 2026-12-06 完成（dev-computer 作为 B）。

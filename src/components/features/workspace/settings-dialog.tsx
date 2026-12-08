@@ -837,8 +837,6 @@ const deviceLabelFromEndpoint = (endpoint: string): string => {
 
 const NotificationTab = () => {
   const t = useTranslations('settings.notification');
-  const tr = useTranslations('remoteNodes');
-  const isRemote = useIsRemoteMode();
   const notificationsEnabled = useConfigStore((state) => state.notificationsEnabled);
   const setNotificationsEnabled = useConfigStore((state) => state.setNotificationsEnabled);
   const toastOnCompleteEnabled = useConfigStore((state) => state.toastOnCompleteEnabled);
@@ -905,9 +903,6 @@ const NotificationTab = () => {
 
   return (
     <div className="space-y-6">
-      {isRemote && (
-        <p className="text-xs text-muted-foreground">{tr('localOnlyNotice')}</p>
-      )}
       <div className="space-y-4">
         <div className="flex items-center justify-between">
           <div className="space-y-0.5">

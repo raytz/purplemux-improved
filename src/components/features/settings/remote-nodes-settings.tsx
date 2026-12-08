@@ -27,7 +27,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { copyToClipboard } from '@/lib/clipboard';
-import { markDeletedActiveNode } from '@/hooks/use-remote-nodes';
+import { broadcastNodeChange, markDeletedActiveNode } from '@/hooks/use-remote-nodes';
 import useRemoteNodeStore from '@/hooks/use-remote-node-store';
 import {
   NODE_NAME_MAX_LENGTH,
@@ -174,19 +174,22 @@ const RemoteNodesSettings = () => {
 
   const handleDelete = async () => {
     if (!deleteTarget) return;
-    const deletingActive = deleteTarget.id === activeNodeId;
     try {
       const response = await fetch(`/api/nodes/${deleteTarget.id}`, { method: 'DELETE' });
       if (!response.ok) {
         toast.error(t('errors.deleteFailed'));
         return;
       }
-      if (deletingActive) {
+      const body = (await response.json().catch(() => null)) as { wasActive?: boolean } | null;
+      // The cookie, not the client store, decides whether the deleted node was
+      // active: the store is null while the active-node query is unresolved.
+      if (body?.wasActive) {
+        broadcastNodeChange(null);
         markDeletedActiveNode();
         window.location.reload();
         return;
       }
-      toast.success(tc('saved'));
+      toast.success(t('deleted'));
       setDeleteTarget(null);
       loadNodes();
     } catch {

@@ -133,11 +133,27 @@ describe('remote http proxy', () => {
     expect(await response.json()).toEqual({ remote: true });
   });
 
-  it('maps upstream 401/403 to a node auth failure without touching the local session', async () => {
+  it('maps an upstream auth failure without touching the local session', async () => {
     upstreamStatus = 401;
     const response = await fetch(gatewayUrl('/api/config'));
     expect(response.status).toBe(502);
     expect(await response.json()).toMatchObject({ code: 'NODE_AUTH_FAILED' });
+  });
+
+  it('maps an explicit JSON auth rejection to a node auth failure', async () => {
+    upstreamStatus = 403;
+    upstreamBody = { error: 'Forbidden' };
+    const response = await fetch(gatewayUrl('/api/config'));
+    expect(response.status).toBe(502);
+    expect(await response.json()).toMatchObject({ code: 'NODE_AUTH_FAILED' });
+  });
+
+  it('forwards a non-auth JSON 403 with its real status and message', async () => {
+    upstreamStatus = 403;
+    upstreamBody = { error: 'transcript-access-denied' };
+    const response = await fetch(gatewayUrl('/api/timeline/entries'));
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: 'transcript-access-denied' });
   });
 
   it('projects remote config responses without exposing agent credentials', async () => {
@@ -176,6 +192,25 @@ describe('remote http proxy', () => {
     const received = recorded[0];
     expect(received.headers['proxy-connection']).toBeUndefined();
     expect(received.headers['proxy-authorization']).toBeUndefined();
+  });
+
+  it('drops headers named in the connection header', async () => {
+    await new Promise<void>((resolve, reject) => {
+      const request = httpRequest({
+        host: '127.0.0.1',
+        port: gatewayPort,
+        path: '/api/workspace',
+        method: 'GET',
+        headers: { connection: 'keep-alive, X-Trace', 'x-trace': 'smuggled' },
+      }, (response) => {
+        response.resume();
+        response.on('end', () => resolve());
+      });
+      request.on('error', reject);
+      request.end();
+    });
+
+    expect(recorded[0].headers['x-trace']).toBeUndefined();
   });
 
   it('passes through a not-modified response', async () => {

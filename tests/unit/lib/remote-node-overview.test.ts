@@ -28,6 +28,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   const state = globalThis as unknown as Record<string, unknown>;
   delete state.__ptRemoteOverviewCache;
+  delete state.__ptRemoteOverviewInflight;
 
   mocks.getWorkspaces.mockResolvedValue({
     workspaces: [{ id: 'ws_local', name: 'Local ws', groupId: null }],
@@ -111,6 +112,21 @@ describe('node overview aggregation', () => {
 
     expect(first.online).toBe(false);
     expect(second).toEqual(first);
+    expect(mocks.fetchPeerOverview).toHaveBeenCalledTimes(1);
+  });
+
+  it('shares one upstream request between concurrent callers of the same node', async () => {
+    let resolveFetch: (value: unknown) => void = () => undefined;
+    mocks.fetchPeerOverview.mockImplementation(
+      () => new Promise((resolve) => { resolveFetch = resolve; }),
+    );
+
+    const first = getRemoteNodeSummary(node('node_online0001'));
+    const second = getRemoteNodeSummary(node('node_online0001'));
+    resolveFetch({ id: 'node_online0001', name: 'Home', online: true, workspaces: [], groups: [], counts: { busy: 0, waiting: 0 } });
+
+    const [summaryA, summaryB] = await Promise.all([first, second]);
+    expect(summaryA).toEqual(summaryB);
     expect(mocks.fetchPeerOverview).toHaveBeenCalledTimes(1);
   });
 });

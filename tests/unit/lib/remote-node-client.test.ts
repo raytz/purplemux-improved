@@ -5,6 +5,8 @@ vi.mock('@/lib/logger', () => ({
 }));
 
 import {
+  fetchPeerConfig,
+  fetchPeerInitialData,
   fetchPeerInfo,
   fetchPeerOverview,
   RemoteNodeClientError,
@@ -94,6 +96,16 @@ describe('remote node client', () => {
     await expect(fetchPeerInfo(node)).rejects.toMatchObject({ code: 'NODE_TIMEOUT' });
   });
 
+  it('keeps a non-auth JSON 403 distinct from token rejection', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(403, { error: 'transcript-access-denied' })));
+    await expect(fetchPeerInfo(node)).rejects.toMatchObject({ code: 'NODE_BAD_RESPONSE', status: 403 });
+  });
+
+  it('maps an explicit JSON auth rejection to an auth failure', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(403, { error: 'Forbidden' })));
+    await expect(fetchPeerInfo(node)).rejects.toMatchObject({ code: 'NODE_AUTH_FAILED' });
+  });
+
   it('maps source-address rejection separately from token rejection', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('Forbidden', {
       status: 403,
@@ -125,5 +137,61 @@ describe('remote node client', () => {
   it('exposes a serializable error code', async () => {
     const error = new RemoteNodeClientError({ code: 'NODE_TIMEOUT', message: 'timeout' });
     expect(error.toError()).toEqual({ code: 'NODE_TIMEOUT', message: 'timeout' });
+  });
+
+  const peerFetchMock = (payloads: Record<string, unknown>) =>
+    vi.fn().mockImplementation(async (url: string) => {
+      const path = new URL(url).pathname;
+      if (!(path in payloads)) return jsonResponse(404, {});
+      return jsonResponse(200, payloads[path]);
+    });
+
+  it('normalizes peer initial data field by field', async () => {
+    vi.stubGlobal('fetch', peerFetchMock({
+      '/api/workspace': {
+        workspaces: [
+          { id: 'ws1', name: 'Ws', directories: ['/tmp'], worktree: { repository: 'r', branch: 'b', baseCommit: 'c' } },
+          { id: 42, name: 'broken' },
+          { name: 'no-id' },
+        ],
+        groups: [{ id: 'g1', name: 'Group', collapsed: true }, 'junk'],
+        activeWorkspaceId: 7,
+        sidebarCollapsed: 'yes',
+        sidebarWidth: -3,
+      },
+      '/api/config': { appTheme: 'dark' },
+      '/api/quick-prompts': { builtins: [{ id: 'b1', name: 'B', prompt: 'p' }, { id: 'b2' }], custom: 'junk', order: ['b1', 3] },
+      '/api/sidebar-items': { custom: [{ id: 's1', name: 'S', icon: 'File', url: '/reports' }, { id: 'broken' }] },
+    }));
+
+    const data = await fetchPeerInitialData(node);
+
+    expect(data.workspace.workspaces).toEqual([
+      { id: 'ws1', name: 'Ws', directories: ['/tmp'], worktree: { repository: 'r', branch: 'b', baseCommit: 'c' } },
+    ]);
+    expect(data.workspace.groups).toEqual([{ id: 'g1', name: 'Group', collapsed: true }]);
+    expect(data.workspace.activeWorkspaceId).toBeNull();
+    expect(data.workspace.sidebarCollapsed).toBe(false);
+    expect(data.workspace.sidebarWidth).toBe(220);
+    expect(data.quickPrompts).toEqual({ builtins: [{ id: 'b1', name: 'B', prompt: 'p' }], custom: [], order: ['b1'] });
+    expect(data.sidebarItems).toEqual({
+      builtins: [],
+      custom: [{ id: 's1', name: 'S', icon: 'File', url: '/reports', enabled: true }],
+      order: [],
+    });
+  });
+
+  it.each([
+    ['workspace without a workspaces array', { '/api/workspace': {}, '/api/config': {}, '/api/quick-prompts': {}, '/api/sidebar-items': {} }],
+    ['non-array groups', { '/api/workspace': { workspaces: [] , groups: 'x' }, '/api/config': {}, '/api/quick-prompts': {}, '/api/sidebar-items': {} }],
+    ['non-object config', { '/api/workspace': { workspaces: [] }, '/api/config': 'junk', '/api/quick-prompts': {}, '/api/sidebar-items': {} }],
+  ])('rejects invalid peer initial data: %s', async (_name, payloads) => {
+    vi.stubGlobal('fetch', peerFetchMock(payloads));
+    await expect(fetchPeerInitialData(node)).rejects.toMatchObject({ code: 'NODE_BAD_RESPONSE' });
+  });
+
+  it('rejects a non-object peer config', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(200, [1, 2])));
+    await expect(fetchPeerConfig(node)).rejects.toMatchObject({ code: 'NODE_BAD_RESPONSE' });
   });
 });

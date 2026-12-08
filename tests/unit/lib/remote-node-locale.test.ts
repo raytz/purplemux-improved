@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import useConfigStore from '@/hooks/use-config-store';
+import useConfigStore, { resetConfigHydrationBaselines } from '@/hooks/use-config-store';
 import useRemoteNodeStore from '@/hooks/use-remote-node-store';
 import type { IRemoteNodePublic } from '@/lib/remote-node-protocol';
 
@@ -15,6 +15,7 @@ const node: IRemoteNodePublic = {
 afterEach(() => {
   vi.unstubAllGlobals();
   useRemoteNodeStore.getState().setActiveNode(null, null);
+  resetConfigHydrationBaselines();
 });
 
 describe('remote node locale handling', () => {
@@ -37,6 +38,38 @@ describe('remote node locale handling', () => {
 
     expect(useConfigStore.getState().locale).toBe('zh-CN');
     expect(useConfigStore.getState().notificationsEnabled).toBe(true);
+    expect(useConfigStore.getState().appTheme).toBe('remote-theme');
+  });
+
+  it('orders remote payloads against each other instead of replaying an older one', () => {
+    useConfigStore.setState({ appTheme: 'local-theme' });
+    useRemoteNodeStore.getState().setActiveNode(node.id, node);
+
+    useConfigStore.getState().hydrate({ appTheme: 'newer', remote: true, updatedAt: '2026-12-08T10:00:00.000Z' });
+    useConfigStore.getState().hydrate({ appTheme: 'older', remote: true, updatedAt: '2026-12-08T09:00:00.000Z' });
+
+    expect(useConfigStore.getState().appTheme).toBe('newer');
+  });
+
+  it('applies an explicit null theme from a remote payload', () => {
+    useConfigStore.setState({ appTheme: 'local-theme' });
+    useRemoteNodeStore.getState().setActiveNode(node.id, node);
+
+    useConfigStore.getState().hydrate({ appTheme: null, remote: true });
+
+    expect(useConfigStore.getState().appTheme).toBeNull();
+  });
+
+  it('applies a remote payload whose node clock runs behind local writes', () => {
+    useConfigStore.setState({ appTheme: 'local-theme' });
+    useConfigStore.getState().hydrate({ locale: 'en', updatedAt: '2026-12-08T10:00:00.000Z' });
+
+    useConfigStore.getState().hydrate({
+      appTheme: 'remote-theme',
+      remote: true,
+      updatedAt: '2026-12-08T09:00:00.000Z',
+    });
+
     expect(useConfigStore.getState().appTheme).toBe('remote-theme');
   });
 

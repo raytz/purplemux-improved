@@ -14,8 +14,20 @@ import {
 } from '@/components/ui/alert-dialog';
 import type { IRuntimePreflightResult } from '@/types/preflight';
 import { useIsRemoteMode } from '@/hooks/use-remote-node-store';
+import type { TNodeErrorCode } from '@/lib/remote-node-protocol';
 
 export type TAgentInstallProvider = 'claude' | 'codex';
+
+// Proxy failures of POST /api/preflight/runtime carry the node error code;
+// they must be reported against the remote node, not as a local tool problem.
+const NODE_ERROR_KEYS: Partial<Record<TNodeErrorCode, string>> = {
+  NODE_UNREACHABLE: 'errors.unreachable',
+  NODE_TIMEOUT: 'errors.timeout',
+  NODE_AUTH_FAILED: 'errors.authFailed',
+  NODE_ACCESS_DENIED: 'errors.accessDenied',
+  NODE_INCOMPATIBLE: 'errors.incompatible',
+  NODE_BAD_RESPONSE: 'errors.badResponse',
+};
 
 interface IInstallTarget {
   command: string;
@@ -34,30 +46,38 @@ interface IInstallPrompt {
 const isInstalled = (status: IRuntimePreflightResult, provider: TAgentInstallProvider): boolean =>
   provider === 'codex' ? status.codex.installed : status.claude.installed;
 
-const fetchRuntimePreflight = async (): Promise<IRuntimePreflightResult | null> => {
+const fetchRuntimePreflight = async (): Promise<{
+  result: IRuntimePreflightResult | null;
+  nodeCode: TNodeErrorCode | null;
+}> => {
   try {
     const res = await fetch('/api/preflight/runtime', { method: 'POST' });
-    if (!res.ok) return null;
-    return await res.json() as IRuntimePreflightResult;
+    if (!res.ok) {
+      const body = (await res.json().catch(() => null)) as { code?: TNodeErrorCode } | null;
+      return { result: null, nodeCode: body?.code ?? null };
+    }
+    return { result: (await res.json()) as IRuntimePreflightResult, nodeCode: null };
   } catch {
-    return null;
+    return { result: null, nodeCode: null };
   }
 };
 
 export const useAgentInstallCheck = () => {
   const t = useTranslations('toolsRequired');
   const tc = useTranslations('common');
+  const tr = useTranslations('remoteNodes');
   const isRemote = useIsRemoteMode();
   const [installTarget, setInstallTarget] = useState<IInstallTarget | null>(null);
   const [codexGuideOpen, setCodexGuideOpen] = useState(false);
   const [installPrompt, setInstallPrompt] = useState<IInstallPrompt | null>(null);
 
   const ensureAgentInstalled = useCallback(async (provider: TAgentInstallProvider): Promise<boolean> => {
-    const status = await fetchRuntimePreflight();
+    const { result: status, nodeCode } = await fetchRuntimePreflight();
     if (!status) {
+      const nodeErrorKey = nodeCode ? NODE_ERROR_KEYS[nodeCode] : undefined;
       setInstallPrompt({
-        title: t('preflightFailedTitle'),
-        description: t('preflightFailedDescription'),
+        title: nodeErrorKey ? tr(nodeErrorKey) : t('preflightFailedTitle'),
+        description: nodeErrorKey ? t('nodePreflightFailedDescription') : t('preflightFailedDescription'),
         confirmLabel: tc('close'),
       });
       return false;
@@ -107,7 +127,7 @@ export const useAgentInstallCheck = () => {
       label: t('installClaude'),
     });
     return false;
-  }, [t, tc, isRemote]);
+  }, [t, tc, tr, isRemote]);
 
   const handlePromptConfirm = useCallback(() => {
     if (!installPrompt?.action) {

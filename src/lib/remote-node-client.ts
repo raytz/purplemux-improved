@@ -45,8 +45,18 @@ interface IRequestOptions {
 const isTimeoutError = (error: unknown): boolean =>
   error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
 const isAccessFilterRejection = (response: Response): boolean =>
   response.status === 403 && (response.headers.get('content-type') ?? '').startsWith('text/plain');
+
+// JSON 403 is also used for non-auth failures (transcript permissions, path
+// checks). Only an explicit auth failure becomes NODE_AUTH_FAILED.
+const isAuthFailureBody = (body: unknown): boolean => {
+  if (!isRecord(body)) return false;
+  return body.error === 'Unauthorized' || body.error === 'Forbidden' || body.code === 'NODE_AUTH_FAILED';
+};
 
 const requestJson = async (
   node: IRemoteNode,
@@ -81,8 +91,15 @@ const requestJson = async (
       response.status,
     );
   }
-  if (response.status === 401 || response.status === 403) {
+  if (response.status === 401) {
     throw new RemoteNodeClientError(nodeError('NODE_AUTH_FAILED', 'Remote node rejected the token'), response.status);
+  }
+  if (response.status === 403) {
+    const body = await response.json().catch(() => null);
+    if (isAuthFailureBody(body)) {
+      throw new RemoteNodeClientError(nodeError('NODE_AUTH_FAILED', 'Remote node rejected the token'), response.status);
+    }
+    throw new RemoteNodeClientError(nodeError('NODE_BAD_RESPONSE', 'Remote node returned 403'), response.status);
   }
   if (response.status >= 300 && response.status < 400) {
     throw new RemoteNodeClientError(nodeError('NODE_BAD_RESPONSE', 'Remote node returned a redirect'), response.status);
@@ -97,9 +114,6 @@ const requestJson = async (
     throw new RemoteNodeClientError(nodeError('NODE_BAD_RESPONSE', 'Remote node returned invalid JSON'));
   }
 };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null;
 
 export const fetchPeerInfo = async (
   node: IRemoteNode,
@@ -166,6 +180,67 @@ export interface IPeerInitialData {
   sidebarItems: ISidebarItemsData;
 }
 
+const asStringArray = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+
+const normalizePeerEntries = (value: unknown): Record<string, unknown>[] =>
+  Array.isArray(value) ? value.filter(isRecord) : [];
+
+const normalizePeerWorkspace = (data: Record<string, unknown>): IWorkspaceInitialData => ({
+  ...data,
+  workspaces: normalizePeerEntries(data.workspaces)
+    .map((item) => ({
+      ...item,
+      id: typeof item.id === 'string' ? item.id : '',
+      name: typeof item.name === 'string' ? item.name : '',
+      directories: asStringArray(item.directories),
+    }))
+    .filter((item) => item.id && item.name),
+  groups: normalizePeerEntries(data.groups)
+    .map((item) => ({
+      ...item,
+      id: typeof item.id === 'string' ? item.id : '',
+      name: typeof item.name === 'string' ? item.name : '',
+    }))
+    .filter((item) => item.id && item.name),
+  activeWorkspaceId: typeof data.activeWorkspaceId === 'string' ? data.activeWorkspaceId : null,
+  sidebarCollapsed: data.sidebarCollapsed === true,
+  sidebarWidth: typeof data.sidebarWidth === 'number' && data.sidebarWidth > 0 ? data.sidebarWidth : 220,
+});
+
+// Sidebar and quick-prompt items are rendered with direct field access
+// (`item.url.startsWith(...)`); a hand-edited remote file with a missing field
+// must not crash A's shell.
+const normalizePeerItems = (value: unknown): Record<string, unknown>[] =>
+  normalizePeerEntries(value)
+    .filter((item) => typeof item.id === 'string' && item.id
+      && typeof item.name === 'string'
+      && typeof item.url === 'string'
+      && typeof item.icon === 'string')
+    .map((item) => ({ ...item, enabled: item.enabled !== false }));
+
+const normalizePeerSidebarItems = (
+  data: Record<string, unknown>,
+): Record<string, unknown> => ({
+  builtins: normalizePeerItems(data.builtins),
+  custom: normalizePeerItems(data.custom),
+  order: asStringArray(data.order),
+});
+
+const normalizePeerPrompts = (
+  data: Record<string, unknown>,
+): Record<string, unknown> => ({
+  builtins: normalizePeerEntries(data.builtins)
+    .filter((item) => typeof item.id === 'string' && item.id
+      && typeof item.name === 'string'
+      && typeof item.prompt === 'string'),
+  custom: normalizePeerEntries(data.custom)
+    .filter((item) => typeof item.id === 'string' && item.id
+      && typeof item.name === 'string'
+      && typeof item.prompt === 'string'),
+  order: asStringArray(data.order),
+});
+
 export const fetchPeerInitialData = async (
   node: IRemoteNode,
   options: IRequestOptions = {},
@@ -180,16 +255,30 @@ export const fetchPeerInitialData = async (
   if (!isRecord(workspace) || !Array.isArray(workspace.workspaces)) {
     throw new RemoteNodeClientError(nodeError('NODE_BAD_RESPONSE', 'Remote node returned invalid workspace data'));
   }
+  if (workspace.groups !== undefined && !Array.isArray(workspace.groups)) {
+    throw new RemoteNodeClientError(nodeError('NODE_BAD_RESPONSE', 'Remote node returned invalid workspace data'));
+  }
   if (!isRecord(config) || !isRecord(quickPrompts) || !isRecord(sidebarItems)) {
     throw new RemoteNodeClientError(nodeError('NODE_BAD_RESPONSE', 'Remote node returned invalid initial data'));
   }
 
   return {
-    workspace: workspace as unknown as IWorkspaceInitialData,
-    config: config as unknown as IConfigInitialData,
-    quickPrompts: quickPrompts as unknown as IQuickPromptsData,
-    sidebarItems: sidebarItems as unknown as ISidebarItemsData,
+    workspace: normalizePeerWorkspace(workspace),
+    config,
+    quickPrompts: normalizePeerPrompts(quickPrompts) as unknown as IQuickPromptsData,
+    sidebarItems: normalizePeerSidebarItems(sidebarItems) as unknown as ISidebarItemsData,
   };
+};
+
+export const fetchPeerConfig = async (
+  node: IRemoteNode,
+  options: IRequestOptions = {},
+): Promise<IConfigInitialData> => {
+  const data = await requestJson(node, '/api/config', options);
+  if (!isRecord(data)) {
+    throw new RemoteNodeClientError(nodeError('NODE_BAD_RESPONSE', 'Remote node returned invalid config'));
+  }
+  return data;
 };
 
 export const fetchPeerOverview = async (

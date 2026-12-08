@@ -50,5 +50,5 @@
     "httpStatus": "Error en la solicitud (HTTP {status})",
     "accessDenied": "El nodo remoto no permite esta dirección de origen"
   },
-  "localOnlyNotice": "Esta sección se aplica solo a la instancia local."
+  "deleted": "Nodo eliminado"
 }

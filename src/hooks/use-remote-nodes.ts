@@ -59,7 +59,7 @@ export const takePendingWorkspace = (): string | null => {
   }
 };
 
-const broadcastNodeChange = (nodeId: string | null) => {
+export const broadcastNodeChange = (nodeId: string | null) => {
   if (typeof BroadcastChannel === 'undefined') return;
   const channel = new BroadcastChannel(NODE_CHANNEL);
   channel.postMessage({ nodeId });
@@ -88,7 +88,10 @@ export const selectRemoteNode = async (
   nodeId: string | null,
   options?: { workspaceId?: string },
 ) => {
-  if (!options?.workspaceId && useRemoteNodeStore.getState().activeNodeId === nodeId) return;
+  // Before the active-node query answers, the store reports null for every
+  // page, so a "back to local" click must not be treated as a no-op.
+  const state = useRemoteNodeStore.getState();
+  if (!options?.workspaceId && state.loaded && state.activeNodeId === nodeId) return;
   if (options?.workspaceId) setPendingWorkspace(options.workspaceId);
 
   try {
@@ -111,6 +114,12 @@ export const selectRemoteNode = async (
   }
 };
 
+// Broadcasts received while the active-node query is still in flight cannot be
+// compared against the store (it still reports null); defer the decision until
+// the query resolves, otherwise a tab loading node B would swallow a "back to
+// local" broadcast and keep rendering — and writing to — node B's data.
+let pendingBroadcastNodeId: string | null | undefined;
+
 export const useRemoteNodeSync = () => {
   const setActiveNode = useRemoteNodeStore((s) => s.setActiveNode);
   const { data } = useActiveNodeQuery();
@@ -118,6 +127,11 @@ export const useRemoteNodeSync = () => {
   useEffect(() => {
     if (!data) return;
     setActiveNode(data.nodeId, data.node);
+    if (pendingBroadcastNodeId !== undefined) {
+      const deferred = pendingBroadcastNodeId;
+      pendingBroadcastNodeId = undefined;
+      if (deferred !== data.nodeId) window.location.reload();
+    }
   }, [data, setActiveNode]);
 
   useEffect(() => {
@@ -125,8 +139,11 @@ export const useRemoteNodeSync = () => {
     const channel = new BroadcastChannel(NODE_CHANNEL);
     channel.onmessage = (event: MessageEvent<{ nodeId?: string | null }>) => {
       const nextNodeId = event.data?.nodeId ?? null;
-      const currentNodeId = useRemoteNodeStore.getState().activeNodeId;
-      if (nextNodeId === currentNodeId) return;
+      if (!useRemoteNodeStore.getState().loaded) {
+        pendingBroadcastNodeId = nextNodeId;
+        return;
+      }
+      if (nextNodeId === useRemoteNodeStore.getState().activeNodeId) return;
       window.location.reload();
     };
     return () => channel.close();

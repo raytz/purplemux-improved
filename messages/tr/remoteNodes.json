@@ -50,5 +50,5 @@
     "httpStatus": "İstek başarısız (HTTP {status})",
     "accessDenied": "Uzak düğüm bu kaynak adresine izin vermiyor"
   },
-  "localOnlyNotice": "Bu bölüm yalnızca yerel örneğe uygulanır."
+  "deleted": "Düğüm silindi"
 }
