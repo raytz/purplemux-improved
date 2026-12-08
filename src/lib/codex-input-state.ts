@@ -6,7 +6,7 @@ const upperRule = /^(?:[╭┌┏])?([─━])\1*(?: [^─━\n]+ \1+)?(?:[╮�
 const lowerRule = /^(?:[╰└┗])?([─━])\1*(?:[╯┘┛])?$/u;
 const frameCorners: Record<string, string> = { '╭': '╰', '╮': '╯', '┌': '└', '┐': '┘', '┏': '┗', '┓': '┛' };
 const stripSides = (line: string) => line.replace(/^[│┃](.*)[│┃]$/u, ' $1');
-const footerText = /^(?:(?:← for agents · )?\? for shortcuts\b|(?:Context \d+% used|\d+% context left)\b)| · (?:Context(?: \d+% used)?|Full Access)(?: · |$)/i;
+const footerText = /^(?:(?:← for agents · )?\? for shortcuts\b|(?:Context \d+% (?:used|left)|\d+% context left)(?: · |$))| · (?:Context(?: \d+% (?:used|left))?|Full Access)(?: · |$)/i;
 const statusRightPadding = 2;
 const isWrappedStatusRow = (previous: string, current: string, width: number) => {
   const firstWord = /^  (\S+)/u.exec(current)?.[1];
@@ -16,7 +16,7 @@ const isWrappedStatusRow = (previous: string, current: string, width: number) =>
   return stringWidth(previous.trimEnd()) + 1 + stringWidth(firstWord) > width - statusRightPadding;
 };
 
-const statusField = /^(?:Full Access|Context(?: \d+% used)?|\d+% context left|never|on-request|on-failure|untrusted|\d+(?:\.\d+)?[KMB]? used)$/i;
+const statusField = /^(?:Full Access|Context(?: \d+% (?:used|left))?|\d+% context left|never|on-request|on-failure|untrusted|\d+(?:\.\d+)?[KMB]? used)$/i;
 
 const matchesPaneTitle = (wrapped: string, paneTitle: string) => {
   let remaining = paneTitle.trim();
@@ -26,6 +26,18 @@ const matchesPaneTitle = (wrapped: string, paneTitle: string) => {
     remaining = remaining.slice(part.length);
   }
   return remaining === '' || (remaining.startsWith(' | ') && remaining.lastIndexOf(' | ') === 0);
+};
+
+const isFooterRow = (line: string, paneTitle: string) => {
+  if (lowerRule.test(line)) return true;
+  const startsWithContext = /^(?:Context\b|\d+% context\b)/i.test(line);
+  const startsWithStatus = /^(?:Context \d+% (?:used|left)|\d+% context left)(?: · |$)/i.test(line);
+  if (startsWithContext && !startsWithStatus) return false;
+  if (!footerText.test(line)) return false;
+  if (!startsWithStatus) return true;
+  const fields = line.split(/\s·\s/u);
+  const titleIndex = fields.findIndex((field) => !statusField.test(field));
+  return titleIndex < 0 || matchesPaneTitle(fields.slice(titleIndex).join(' · '), paneTitle);
 };
 
 const isWrappedStatus = (rows: string[], paneTitle: string) => {
@@ -56,7 +68,7 @@ const hasCodexFooter = (rows: string[], width?: number, paneTitle = '') => {
       groups.push([line]);
     }
   }
-  return groups.every((group) => group.every((line) => footerText.test(line) || lowerRule.test(line))
+  return groups.every((group) => group.every((line) => isFooterRow(line, paneTitle))
     || (group.length > 1 && isWrappedStatus(group, paneTitle)));
 };
 const placeholders = [
@@ -149,7 +161,8 @@ export const readCodexInputState = (
   if (/\[(?:Image #\d+|Pasted[^\]]*)\]/i.test(lines.slice(Math.max(0, row - 1), row + 1).join('\n'))) return 'occupied';
   if (row === 0 && boundary >= 0) return 'unknown';
   if (top) {
-    const legacy = boundary < 0 && below[0]?.trim() === '' && hasCodexFooter(below.slice(1))
+    const legacy = boundary < 0 && cursor.width !== undefined && stringWidth(upperBorder) === cursor.width
+      && below[0]?.trim() === '' && hasCodexFooter(below.slice(1))
       && !frameCorners[upperBorder[0]];
     if (!legacy) return readFramedInput(top, lines, visible, row, cursor, boundary, paneTitle);
   }

@@ -62,6 +62,8 @@ export interface ITimelineUserMessage {
   text: string;
   images?: string[];
   imageHashes?: string[];
+  codexClipboardReceipt?: { hashes: string[]; timestamp: number } | null;
+  queuedPreviewImages?: string[];
   pending?: boolean;
   attachmentPlaceholder?: boolean;
   fadingOut?: boolean;

@@ -19,6 +19,21 @@ describe('Codex input state before queued paste', () => {
     expect(readCodexInputState(borderedScreen(composer, `\x1b[38;2;128;128;128m${border}`), start)).toBe('empty');
   });
 
+  it('accepts the observed remaining-context status in a framed composer', () => {
+    const rule = '─'.repeat(161);
+    const input = '› \x1b[2mAsk Codex to do anything\x1b[0m';
+    const footer = '  GPT-6.2-Astra · Codex · home-server high · Context 43% left · feature-branch · weekly 8% left · Standard';
+    const shortcuts = '  ← for agents · ? for shortcuts    ⚠ 3 warnings · f2 to view';
+    const snapshot = `output\n${rule}\n${input}\n${rule}\n${footer}\n${shortcuts}`;
+    const cursor = { x: 2, y: 2, width: 161 };
+    expect(readCodexInputState(snapshot, cursor)).toBe('empty');
+    expect(readCodexInputState(snapshot.replace(footer, '  Context 43% left'), cursor)).toBe('empty');
+    expect(readCodexInputState(snapshot.replace(footer, '  Context unknown'), cursor)).toBe('unknown');
+    expect(readCodexInputState(snapshot.replace(input, '› actual draft'), cursor)).toBe('occupied');
+    expect(readCodexInputState(snapshot.replace(footer, `${footer}\n  unknown output`), cursor)).toBe('unknown');
+    expect(readCodexInputState(snapshot.replace(footer, `${rule}\n${footer}`), cursor)).toBe('occupied');
+  });
+
   const mobileBorder = '─'.repeat(50);
   const mobileStatus = '  GPT-6.1 Terra · Codex xhigh · Full Access ·\n  never · Context 49% used · 4.06M used · 创建';
   const shortcuts = '  ← for agents · ? for shortcuts';
@@ -30,6 +45,7 @@ describe('Codex input state before queued paste', () => {
 
   it.each([
     [`${mobileStatus}\n  GitHub tag 发布 v0.5.4`, `${title} | purplemux`],
+    [`${mobileStatus.replace('Context 49% used', 'Context 43% left')}\n  GitHub tag 发布 v0.5.4`, `${title} | purplemux`],
     [[mobileStatus, ...Array<string>(5).fill(`  ${longTitleRow}`), '  验证发布'].join('\n'), `创建${longTitleRow.repeat(5)}验证发布`],
     ['  GPT-6.1 Terra · Codex xhigh · Full Access\n  Context 50% used', ''],
     ['  GPT-6.1 Terra · Codex xhigh · Full Access\n  Context 49% used · 4.06M used · 创建新的项目\n  GitHub tag 发布', '创建新的项目 GitHub tag 发布'],

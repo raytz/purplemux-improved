@@ -50,8 +50,16 @@ const isPendingUserMessage = (entry: ITimelineEntry): entry is ITimelineEntry & 
 
 const sameUserReceipt = (a: ITimelineUserMessage, b: ITimelineUserMessage): boolean =>
   a.timestamp === b.timestamp && a.text === b.text
+  && a.codexClipboardReceipt?.timestamp === b.codexClipboardReceipt?.timestamp
+  && a.codexClipboardReceipt?.hashes.length === b.codexClipboardReceipt?.hashes.length
+  && (a.codexClipboardReceipt?.hashes ?? []).every((hash, index) => hash === b.codexClipboardReceipt?.hashes[index])
   && (a.images?.length ?? 0) === (b.images?.length ?? 0)
   && (a.images ?? []).every((image, index) => image === b.images?.[index]);
+
+const confirmUserMessage = (entry: ITimelineUserMessage, previous: ITimelineUserMessage): ITimelineUserMessage => ({
+  ...entry, id: previous.id,
+  ...(entry.codexClipboardReceipt ? { queuedPreviewImages: previous.queuedPreviewImages ?? previous.images } : {}),
+});
 
 const reconcileQueueReceipts = (entries: ITimelineEntry[]): ITimelineEntry[] => {
   let updated = entries;
@@ -61,7 +69,8 @@ const reconcileQueueReceipts = (entries: ITimelineEntry[]): ITimelineEntry[] => 
     const confirmed = updated.findIndex((entry) => entry.type === 'user-message'
       && !entry.id.startsWith('input-') && matchesInputMessage(entry, message, pending.attemptedAt));
     if (confirmed !== -1) {
-      updated = updated.flatMap((entry, index) => index === confirmed ? [{ ...entry, id: pending.id }] : entry.id === pending.id ? [] : [entry]);
+      updated = updated.flatMap((entry, index) => index === confirmed && entry.type === 'user-message'
+        ? [confirmUserMessage(entry, pending)] : entry.id === pending.id ? [] : [entry]);
     }
   }
   return updated;
@@ -188,7 +197,7 @@ const useTimeline = ({
         const consumedIndex = consumed.findIndex((previous) => sameUserReceipt(previous, entry));
         if (consumedIndex !== -1) {
           const [previous] = consumed.splice(consumedIndex, 1);
-          return { ...entry, id: previous.id };
+          return confirmUserMessage(entry, previous);
         }
         const target = entry.text.trim();
         const matchIdx = pendings.findIndex((p) => p.queueMessage
@@ -197,7 +206,7 @@ const useTimeline = ({
         if (matchIdx === -1) return entry;
         const matched = pendings[matchIdx];
         pendings.splice(matchIdx, 1);
-        return { ...entry, id: matched.id };
+        return confirmUserMessage(entry, matched);
       });
       return [...merged, ...pendings];
     });
@@ -243,7 +252,7 @@ const useTimeline = ({
           );
           if (pendingIdx !== -1) {
             const pending = updated[pendingIdx] as ITimelineEntry & { type: 'user-message' };
-            updated[pendingIdx] = { ...entry, id: pending.id };
+            updated[pendingIdx] = confirmUserMessage(entry, pending);
             continue;
           }
         }
@@ -334,15 +343,22 @@ const useTimeline = ({
   }, []);
 
   const syncInputAttempts = useCallback((attempts: IInputAttempt[]) => {
-    const byId = new Map(attempts.map(({ id, at }) => [id, at]));
+    const byId = new Map(attempts.map((attempt) => [attempt.id, attempt]));
     setEntries((prev) => {
       let changed = false;
       const updated = prev.map((entry) => {
         if (!isPendingUserMessage(entry) || !entry.queueMessage) return entry;
-        const at = byId.get(entry.queueMessage.id);
-        if (at === undefined || at === entry.attemptedAt) return entry;
+        const attempt = byId.get(entry.queueMessage.id);
+        if (!attempt) return entry;
+        const { attachments } = entry.queueMessage;
+        const hashes = attempt.imageHashes;
+        const enrich = hashes?.length === attachments.length && attachments.some((file, index) =>
+          hashes[index] && hashes[index] !== file.imageHash);
+        if (!enrich && attempt.at === entry.attemptedAt) return entry;
         changed = true;
-        return { ...entry, attemptedAt: at };
+        return { ...entry, attemptedAt: attempt.at, ...(enrich ? { queueMessage: { ...entry.queueMessage,
+          attachments: attachments.map((file, index) => ({ ...file, imageHash: hashes[index] ?? file.imageHash })),
+        } } : {}) };
       });
       return changed ? reconcileQueueReceipts(updated) : prev;
     });

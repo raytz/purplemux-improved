@@ -10,6 +10,7 @@ export interface IQueuedInput {
 export interface IInputAttempt {
   id: string;
   at: number;
+  imageHashes?: (string | null)[];
 }
 
 export class InputDeliveryError extends Error {
@@ -51,7 +52,7 @@ const failedBeforeWrite = (entry: IQueueEntry) => !entry.attempt?.requireReadabl
 export class InputQueue {
   private entries = new Map<string, IQueueEntry>();
   private canceled = new Map<string, Set<string>>();
-  private attempts = new Map<string, Map<string, number>>();
+  private attempts = new Map<string, Map<string, IInputAttempt>>();
 
   constructor(
     private readonly status: (tabId: string) => IQueueStatus | undefined,
@@ -66,7 +67,7 @@ export class InputQueue {
       sending: entry?.sending ?? false,
       error: entry?.error ?? null,
       canceledIds: [...(this.canceled.get(tabId) ?? [])],
-      attempts: [...(this.attempts.get(tabId) ?? [])].map(([id, at]) => ({ id, at })),
+      attempts: [...(this.attempts.get(tabId)?.values() ?? [])],
     };
   }
 
@@ -183,8 +184,10 @@ export class InputQueue {
     const message = entry.messages[0];
     try {
       if (entry.attempt?.id !== message.id || beforeWrite) entry.attempt = { id: message.id, at: Date.now() };
-      const attempts = this.attempts.get(tabId) ?? new Map<string, number>();
-      attempts.set(message.id, entry.attempt.at);
+      const attempts = this.attempts.get(tabId) ?? new Map<string, IInputAttempt>();
+      const imageHashes = message.attachments.map(({ imageHash }) => imageHash ?? null);
+      attempts.set(message.id, { id: message.id, at: entry.attempt.at,
+        ...(imageHashes.some(Boolean) ? { imageHashes } : {}) });
       this.attempts.set(tabId, attempts);
       const result = await this.deliver(entry.target, message, immediately && status.cliState === 'busy',
         entry.target.provider === 'codex' ? entry.attempt.at : undefined, entry.attempt.requireReadableReceipt);

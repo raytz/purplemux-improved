@@ -35,6 +35,35 @@ afterEach(() => {
 });
 
 describe('queued terminal input delivery', () => {
+  it('delivers once when the framed footer reports remaining context', async () => {
+    const rule = '─'.repeat(161);
+    mocks.status = { cliState: 'idle', workspaceId: 'ws', agentProviderId: 'codex' };
+    mocks.capture.mockResolvedValue(`output\n${rule}\n› \x1b[2mAsk Codex to do anything\x1b[0m\n${rule}\n  GPT-6.2-Astra · Codex · Context 43% left · feature-branch\n  ← for agents · ? for shortcuts`);
+    mocks.cursor.mockResolvedValue({ x: 2, y: 2, width: 161 });
+    const queue = getInputQueue();
+    queue.enqueue({ tabId: 'tab', workspaceId: 'ws', sessionName: 'session', provider: 'codex' }, { id: 'first', text: 'message', attachments: [] });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(mocks.paste).toHaveBeenCalledExactlyOnceWith('session', 'message');
+    expect(mocks.send).toHaveBeenCalledExactlyOnceWith('session', 'Enter');
+    expect(queue.snapshot('tab')).toMatchObject({ error: null, messages: [] });
+  });
+
+  it.each([
+    `output\n${'─'.repeat(161)}\n› \n${'─'.repeat(161)}\n  Context 43% left-wing policy\n  ? for shortcuts`,
+    `output\n${'─'.repeat(20)}\n› \n\n  Context 43% left\n`,
+  ])('retains messages for ambiguous footer or cropped frame (case %#)', async (content) => {
+    mocks.status = { cliState: 'idle', workspaceId: 'ws', agentProviderId: 'codex' };
+    mocks.capture.mockResolvedValue(content);
+    mocks.cursor.mockResolvedValue({ x: 2, y: 2, width: 161 });
+    const queue = getInputQueue();
+    const message = { id: 'first', text: 'message', attachments: [] };
+    queue.enqueue({ tabId: 'tab', workspaceId: 'ws', sessionName: 'session', provider: 'codex' }, message);
+    await queue.flush('tab');
+    expect(queue.snapshot('tab')).toMatchObject({ error: 'terminalNotReady', messages: [message] });
+    expect(mocks.paste).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
   it.each([
     '› 确定\n\n? for shortcuts',
     '› \n\n  existing draft\n\n  GPT-6 · Full Access\n  ? for shortcuts',

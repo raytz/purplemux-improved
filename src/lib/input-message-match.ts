@@ -16,17 +16,25 @@ export { isUploadImageUrl };
 export const matchesInputMessage = (entry: ITimelineUserMessage, message: IQueuedInput, since: number | undefined): boolean => {
   if (since === undefined || !Number.isFinite(since) || entry.pending || entry.timestamp < since) return false;
   const text = normalize(entry.text);
+  const receipt = entry.codexClipboardReceipt;
+  if (receipt === null || (receipt && receipt.timestamp < since)) return false;
+  const localHashes = receipt?.hashes;
   const unusedImages = (entry.images ?? []).map((url, index) => ({ url, hash: entry.imageHashes?.[index] }));
+  if (localHashes) {
+    const uploaded = message.attachments.filter(({ imageHash }) => imageHash);
+    if (uploaded.length !== localHashes.length || uploaded.some((file, index) => file.imageHash !== localHashes[index])) return false;
+  }
   const remaining = message.attachments.filter(({ path, imageHash }) => {
     const image = inputAttachmentImageUrl(path);
+    if (localHashes) return !imageHash;
     const index = unusedImages.findIndex(({ url, hash }) => url === image || (!!imageHash && hash === imageHash));
     if (index === -1) return true;
     unusedImages.splice(index, 1);
     return false;
   });
-  if (unusedImages.length) return false;
+  if (!localHashes && unusedImages.length) return false;
   const candidates = [text];
-  const imageCount = entry.images?.filter(isUploadImageUrl).length ?? 0;
+  const imageCount = localHashes?.length ?? entry.images?.filter(isUploadImageUrl).length ?? 0;
   let withoutMarkers = text;
   for (let index = 1; index <= imageCount; index++) {
     const marker = `[Image #${index}]`;
