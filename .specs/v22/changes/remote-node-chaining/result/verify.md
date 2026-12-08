@@ -266,3 +266,16 @@ PR #109 上 2026-12-08 的复审提出 5 项 important 与 9 项 nit，全部核
 | 删除响应返回 `wasActive` | `nodes.test.ts` |
 
 未覆盖：WS ping 超时与 1 MiB 转发背压只有源码检查支撑，没有自动化用例（需要可控的慢速/挂起对端）。双实例实机验收与浏览器验收仍未执行。
+
+## 上游 main 探针文件导致的 CI 失败（2026-12-08）
+
+推送 `cba26fad` 后 PR #109 的检查失败于 `tests/unit/lib/__probe2-review.test.ts`（`ENOENT /tmp/pmux-review-probe/out2.txt`）。核查确认该文件来自上游 `origin/main`：基线提交 `64e4a633` 中的版本会向 `/tmp/pmux-review-probe/` 写文件，上游 `84a373c7` 已将其改写为正常测试（同文件名）。本分支自身未包含该文件，检查失败与本次改动无关。
+
+处理：合并最新 `origin/main` 到分支（合并提交 `111dab9b`，无冲突）。合并后的 `__probe2-review.test.ts` 不含 `/tmp` 写入。
+
+| 检查 | 结果 |
+| --- | --- |
+| `pnpm tsc --noEmit` | 通过，退出码 0 |
+| `pnpm lint` | 通过；仅 Browserslist 数据过期提示 |
+| `pnpm vitest run`（全量，合并后） | 通过：`Test Files 279 passed | 1 skipped (280)`，`Tests 2845 passed | 15 skipped (2860)`，退出码 0 |
+| CI（PR #109，`111dab9b`） | 通过：`check` 2m0s，PR 状态 `CLEAN` / `SUCCESS` |
