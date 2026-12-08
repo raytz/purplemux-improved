@@ -4,7 +4,7 @@ import { watch, type FSWatcher } from 'fs';
 import { existsSync, mkdirSync } from 'fs';
 import { type ISessionWatcher } from '@/lib/providers/types';
 import { readClaudeTurn, parseIncremental, parseJsonlContent } from './session-parser';
-import { CodexParser, createCodexParser, parseCodexContent, readCodexTurn } from './session-parser-codex';
+import { CodexParser, createCodexParser, parseCodexPage, readCodexTurn } from './session-parser-codex';
 import { CODEX_PROVIDER_ID } from '@/lib/providers/codex';
 import { findCodexSessionById } from '@/lib/providers/codex/session-detection';
 import { isCodexJsonlPath } from './path-validation';
@@ -191,7 +191,7 @@ const readBoundedEntries = async (
     const buf = Buffer.alloc(readSize);
     await handle.read(buf, 0, readSize, from);
     const content = buf.toString('utf-8');
-    return isCodexJsonlPath(filePath) ? parseCodexContent(content) : parseJsonlContent(content);
+    return isCodexJsonlPath(filePath) ? (await parseCodexPage(filePath, content, from)).entries : parseJsonlContent(content);
   } finally {
     await handle.close();
   }

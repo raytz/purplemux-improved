@@ -57,7 +57,7 @@ const UserMessageItem = ({ entry }: IUserMessageItemProps) => {
 
   const fadingOut = entry.fadingOut === true;
   const faded = entry.pending && delayed && !entry.queueMessage;
-  const hasImages = entry.images && entry.images.length > 0;
+  const images = entry.queuedPreviewImages ?? entry.images;
   const hasText = entry.text.length > 0;
   const clamp = !expanded;
   const showToggle = overflowing || expanded;
@@ -71,9 +71,9 @@ const UserMessageItem = ({ entry }: IUserMessageItemProps) => {
           fadingOut ? 'opacity-0' : faded && 'opacity-50',
         )}
       >
-        {hasImages && (
+        {!!images?.length && (
           <div className={cn('flex flex-wrap gap-2', hasText && 'mb-2')}>
-            {entry.images!.map((src) => (
+            {images.map((src) => (
               <button
                 key={src}
                 type="button"

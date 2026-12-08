@@ -23,20 +23,20 @@ const request = (agentSessionId = 'agent1') => ({
 beforeEach(() => { vi.clearAllMocks(); mocks.provider = 'codex'; });
 
 describe('immediate question answer API', () => {
-  it('derives Claude attachment identity on the server instead of trusting the caller', async () => {
-    mocks.provider = 'claude';
+  it.each(['claude', 'codex'])('derives %s attachment identity on the server instead of trusting the caller', async (provider) => {
+    mocks.provider = provider;
     mocks.imageHash.mockResolvedValueOnce('server-hash');
     const req = request();
     req.body = { id: 'q', text: 'picture', attachments: [{ path: '/upload/image.png', filename: 'image.png', imageHash: 'forged' }] };
     const res = response();
     await handler(req, res as unknown as NextApiResponse);
-    expect(mocks.enqueue).toHaveBeenCalledWith(expect.objectContaining({ provider: 'claude' }), expect.objectContaining({
+    expect(mocks.enqueue).toHaveBeenCalledWith(expect.objectContaining({ provider }), expect.objectContaining({
       attachments: [{ path: '/upload/image.png', filename: 'image.png', imageHash: 'server-hash' }],
     }));
   });
 
-  it('keeps unreadable Claude image input out of the queue and reports the read failure', async () => {
-    mocks.provider = 'claude';
+  it.each(['claude', 'codex'])('keeps unreadable %s image input out of the queue and reports the read failure', async (provider) => {
+    mocks.provider = provider;
     mocks.imageHash.mockRejectedValueOnce(new Error('ENOENT'));
     const req = request();
     req.body = { id: 'q', text: '', attachments: [{ path: '/upload/image.png', filename: 'image.png' }] };
