@@ -49,6 +49,22 @@ describe('queued terminal input delivery', () => {
   });
 
   it.each([
+    `output\n${'─'.repeat(161)}\n› \n${'─'.repeat(161)}\n  Context 43% left-wing policy\n  ? for shortcuts`,
+    `output\n${'─'.repeat(20)}\n› \n\n  Context 43% left\n`,
+  ])('retains messages for ambiguous footer or cropped frame (case %#)', async (content) => {
+    mocks.status = { cliState: 'idle', workspaceId: 'ws', agentProviderId: 'codex' };
+    mocks.capture.mockResolvedValue(content);
+    mocks.cursor.mockResolvedValue({ x: 2, y: 2, width: 161 });
+    const queue = getInputQueue();
+    const message = { id: 'first', text: 'message', attachments: [] };
+    queue.enqueue({ tabId: 'tab', workspaceId: 'ws', sessionName: 'session', provider: 'codex' }, message);
+    await queue.flush('tab');
+    expect(queue.snapshot('tab')).toMatchObject({ error: 'terminalNotReady', messages: [message] });
+    expect(mocks.paste).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it.each([
     '› 确定\n\n? for shortcuts',
     '› \n\n  existing draft\n\n  GPT-6 · Full Access\n  ? for shortcuts',
   ])('retains both messages until the draft is cleared (case %#)', async (draft) => {
