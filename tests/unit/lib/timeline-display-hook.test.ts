@@ -47,6 +47,17 @@ afterEach(async () => {
 });
 
 describe('timeline cached display and revalidation', () => {
+  it('preserves a confirmed legacy ID on init only when both records lack clipboard evidence', async () => {
+    const cached = { ...entry('input-legacy'), text: '[Image #1]' };
+    saveTimelineDisplaySnapshot(key, { entries: [cached], sessionId: 'a', stats: null });
+    await act(async () => root.render(createElement(Harness)));
+    const unverified = { ...cached, id: 'native', codexClipboardReceipt: null };
+    const verified = { ...cached, id: 'verified', codexClipboardReceipt: { timestamp: 1, hashes: ['new-image'] } };
+    await act(async () => Socket.instances[0].message({ type: 'timeline:init', sessionId: 'a',
+      entries: [verified, unverified], totalEntries: 2, startByteOffset: 0, hasMore: false }));
+    expect(state.entries).toEqual([verified, { ...unverified, id: cached.id }]);
+  });
+
   it.each([false, true])('retains the completed item across separate append messages (modern first: %s)', async (modernFirst) => {
     await act(async () => root.render(createElement(Harness)));
     const legacy: ITimelineExecCommandStream = { id: 'legacy', callId: 'cmd', type: 'exec-command-stream',
@@ -208,6 +219,36 @@ describe('timeline cached display and revalidation', () => {
     expect(state.entries).toHaveLength(1);
     expect(state.entries[0]).toMatchObject({ id: 'input-claude-image' });
     expect(state.entries[0]).not.toHaveProperty('pending');
+  });
+
+  it.each([true, false])('replaces only the matching clipboard bubble across fast dequeue and reconnect (receipt first=%s)', async (receiptFirst) => {
+    await act(async () => root.render(createElement(Harness)));
+    const file = { filename: 'picture.png', path: '/home/test/.purplemux/uploads/ws/tab/picture.png' };
+    const preview = ['/api/uploads/ws/tab/picture.png'];
+    const message = { id: 'clipboard', text: '', attachments: [file] };
+    const queue = new InputQueue(() => ({ workspaceId: 'ws', cliState: 'idle' }), async () => ({ completed: true }));
+    queue.enqueue({ workspaceId: 'ws', tabId: 'tab', sessionName: 'pane', provider: 'codex' },
+      { ...message, attachments: [{ ...file, imageHash: 'expected' }] });
+    await queue.tick();
+    const snapshot = queue.snapshot('tab');
+    expect(snapshot.messages).toEqual([]);
+    const timestamp = snapshot.attempts[0].at + 10;
+    const native = { ...entry('native'), text: '[Image #1]', timestamp, codexClipboardReceipt: { timestamp, hashes: ['expected'] } };
+    const wrong = { ...native, id: 'different', codexClipboardReceipt: { timestamp, hashes: ['different'] } };
+    await act(async () => state.addPendingUserMessage(file.filename, { queueMessage: message, images: preview, autoHide: false }));
+    const sync = () => act(async () => state.syncInputAttempts(snapshot.attempts));
+    if (!receiptFirst) await sync();
+    await act(async () => Socket.instances[0].message({ type: 'timeline:append', entries: [wrong, native] }));
+    if (receiptFirst) await sync();
+    const check = () => {
+      expect(state.entries).toHaveLength(2);
+      expect(state.entries).toContainEqual(wrong);
+      expect(state.entries).toContainEqual({ ...native, id: 'input-clipboard', queuedPreviewImages: preview });
+    };
+    check();
+    await act(async () => Socket.instances[0].message({ type: 'timeline:init', entries: [wrong, native],
+      totalEntries: 2, sessionId: 'a', startByteOffset: 0, hasMore: false }));
+    check();
   });
 
   it('reconciles a queue snapshot arriving after the transcript without duplicating the bubble', async () => {

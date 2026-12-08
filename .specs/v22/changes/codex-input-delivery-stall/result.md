@@ -282,3 +282,27 @@ pnpm exec vitest run tests/unit/lib/codex-input-receipt.test.ts tests/unit/lib/i
 - `pnpm exec next build --webpack && node scripts/post-build.js && pnpm build:server`：失败，输出过滤器仅报告 4 个错误，未保留详情；后续两个步骤未执行。为获取原始错误执行 `rtk proxy pnpm exec next build --webpack`：TypeScript 阶段和 Webpack 编译通过，收集 `/login` 页面数据时失败，`ReferenceError: self is not defined`，栈指向 `.next/server/chunks/3074.js` 的终端库代码。本轮未修改登录页或终端库加载，不将编译成功表述为完整生产构建通过。
 - `git diff --check` 及本需求 `spec.md/task.md/result.md` 的相对链接、`depends_on` 路径检查通过。
 - 未执行真实浏览器或 Codex TUI 实机验收；DOM 中的移动模式验证不能代替移动端布局和实机验证。本轮不沿用前轮全量测试、构建或实机结果。
+
+## 剪贴板图文回执修正（2026-12-08）
+
+原实现跳过 `response_item.message`，并在处理完成记录时过滤上传目录外的 `local_image`。原生正文因此进入时间线，图片身份却丢失。同时，普通入队只为 Claude 读取上传图片摘要。对现场这条 Codex 消息，队列检查和客户端占位合并都缺少确认依据。
+
+| 验收 | 实施与证据 |
+| --- | --- |
+| 20 · 图片身份 | `src/pages/api/input-queue.ts` 复用上传目录校验和 SHA-256。`src/lib/session-parser-codex.ts` 读取相邻用户响应的合法图片 data URI，核对包装块序号、路径、正文及可用的轮次 ID，完成后立即消费证据。临时路径只在解析器内比较。客户端收到摘要和时间，预览继续使用上传 URL。 |
+| 21 · 误确认边界 | `src/lib/input-message-match.ts` 同时核对投递时间、图片顺序与正文。按现场结构合成的 JSONL 回归覆盖分批写入（含中文 UTF-8 字符截断）、纯图、字面标记、同文异图、少图、交换图片、无效编码、不同正文或路径、跨轮、重复完成事件及迟到重查。 |
+| 22 · 单气泡 | `src/lib/input-queue.ts` 在投递尝试快照按附件位置保留摘要。`src/hooks/use-timeline.ts` 复用同一匹配函数处理 init、append 和快照，已确认消息沿用待发 ID。React 回归检查快速出队、快照乱序、同时间同文异图及重连。`UserMessageItem` 的 DOM 断言检查预览 URL、原生正文和发送状态消失。 |
+
+只读现场回放使用现存 JSONL 和该工作区上传目录。以完成事件结尾调用 `createCodexParser(...).parseTurn(end)`，页面包含一条用户记录；按实际文件字节重新计算 SHA-256 后，`matchesInputMessage` 命中，替换附件摘要后拒绝。共复核 1 条现场消息。原文、图片和本机路径均未写入测试夹具。
+
+- `vitest run tests/unit/lib/{codex-input-receipt,input-message-match,input-queue-api,input-queue,input-queue-server,timeline-display-hook,session-parser-codex,uploads-store,timeline-server-initial-delivery,timeline-entries-errors,queued-message-display,native-command-input}.test.ts` 通过，12 个文件、201 项，0 失败。首次运行新增坏 JSON 用例触发宿主日志目录只读错误，已在该回执测试中隔离日志 transport 后重跑。
+- 完整 `tsc --noEmit` 与改动 TypeScript/TSX 文件的 ESLint 通过。ESLint 输出既有 Browserslist 数据时效提醒。
+- `pnpm build` 通过，完成 24 个静态页面、standalone 后处理及自定义服务端打包。依赖复用与本工作树锁文件一致的本机副本。首次沙箱内构建在 `next.config.ts` 读取网卡时失败，最终在允许网卡读取的环境中执行。
+- 本轮验收使用本地历史回放、临时 JSONL、队列和 React DOM。未在真实浏览器或运行中的 Codex TUI 重新发送消息。
+
+### 旧缓存与历史分页
+
+- 验收 23：用缺少回执字段的已确认缓存启动时间线。修复前，收到 `null` 回执的 init 条目后，气泡 ID 从 `input-legacy` 变成 `native`。`sameUserReceipt` 现在统一处理两种无摘要表示，仍逐项核对已有摘要。回归中先送入另一条同时间、同文但带摘要的记录，只有无摘要的记录继承缓存 ID。
+- 验收 24：`readCodexEntriesBefore` 首次扫描统一使用 `parseCodexPage`，展示范围恰好等于扫描范围时直接复用本页。修复前，最终返回结果经过第二次解析，公开入口的分页断言已经通过。本次测试用超过单个读取块的图片响应构造页首边界，分别核对限界分页、扩展分页和按轮 init 的摘要、展示范围及字节游标，并验证包装路径不符时均返回 `null`。
+- 本轮重新执行前述 12 个相关 Vitest 测试文件，204 项通过，含新增的 3 项回归。
+- 完整 `tsc --noEmit`、本轮改动文件 ESLint、`pnpm build` 和 `git diff --check` 均通过。本轮采用 React DOM 与临时 JSONL 验证两个边界，未另行实机发送。

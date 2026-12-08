@@ -46,15 +46,13 @@ const handler = async (req: NextApiRequest, res: NextApiResponse) => {
       if (!status || status.cliState === 'inactive' || status.cliState === 'unknown') {
         return res.status(409).json({ error: 'Agent is not ready' });
       }
-      let attachments = parsed.data.attachments;
-      if (provider === 'claude') {
-        try {
-          attachments = await Promise.all(attachments.map(async (attachment) => ({
-            ...attachment, imageHash: await getUploadImageHash(attachment.path),
-          })));
-        } catch {
-          return res.status(409).json({ error: 'Could not read uploaded image' });
-        }
+      let attachments;
+      try {
+        attachments = await Promise.all(parsed.data.attachments.map(async (attachment) => ({
+          ...attachment, imageHash: await getUploadImageHash(attachment.path),
+        })));
+      } catch {
+        return res.status(409).json({ error: 'Could not read uploaded image' });
       }
       try {
         queue.enqueue({ tabId, workspaceId, sessionName: found.tab.sessionName, provider, agentSessionId: status.agentSessionId }, { ...parsed.data, attachments, createdAt: Date.now() });

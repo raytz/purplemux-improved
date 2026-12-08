@@ -5,12 +5,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createCodexInputReceipt } from '@/lib/codex-input-receipt';
 import { matchesInputMessage } from '@/lib/input-message-match';
 import { UPLOADS_DIR } from '@/lib/uploads-store';
+import { createHash } from 'node:crypto';
+import { createCodexParser, parseCodexContent, parseCodexPage, readCodexEntriesBefore } from '@/lib/session-parser-codex';
 
 const mocks = vi.hoisted(() => ({
   find: vi.fn(),
   boundPath: vi.fn(),
   status: { workspaceId: 'ws', agentProviderId: 'codex', agentSessionId: 'agent' as string | null },
 }));
+vi.mock('@/lib/logger', () => ({ createLogger: () => ({ warn: vi.fn() }) }));
 vi.mock('@/lib/providers/codex/session-detection', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/lib/providers/codex/session-detection')>(), findCodexSessionById: mocks.find,
 }));
@@ -21,6 +24,26 @@ let file: string;
 const target = { workspaceId: 'ws', tabId: 'tab', sessionName: 'terminal', provider: 'codex' as const, agentSessionId: 'agent' };
 const message = { id: 'message', text: 'new input', attachments: [] };
 const event = (timestamp: number, type: string, extra = {}) => JSON.stringify({ timestamp: new Date(timestamp).toISOString(), type: 'event_msg', payload: { type, ...extra } }) + '\n';
+
+const clipboardPair = (text: string, pictures = ['first']) => {
+  const paths = pictures.map((_, index) => `/tmp/codex-clipboard-native${index}.png`);
+  const nativeText = [...pictures.map((_, index) => `[Image #${index + 1}]`), text].join(' ').trim();
+  const response = JSON.stringify({ timestamp: new Date(2100).toISOString(), type: 'response_item', payload: {
+    type: 'message', role: 'user', content: [...pictures.flatMap((picture, index) => [
+      { type: 'input_text', text: `<image name=[Image #${index + 1}] path="${paths[index]}">` },
+      { type: 'input_image', image_url: `data:image/png;base64,${Buffer.from(picture).toString('base64')}` },
+      { type: 'input_text', text: '</image>' },
+    ]), { type: 'input_text', text: nativeText }],
+  } }) + '\n';
+  const completed = event(2200, 'item_completed', { item: { type: 'UserMessage', content: [
+    ...paths.map((path) => ({ type: 'local_image', path })), { type: 'text', text: nativeText },
+  ] } });
+  const attachments = pictures.map((picture, index) => ({
+    path: path.join(UPLOADS_DIR, 'ws', 'tab', `${index}.png`), filename: `${index}.png`,
+    imageHash: createHash('sha256').update(picture).digest('hex'),
+  }));
+  return { response, completed, queued: { id: 'clipboard', text, attachments } };
+};
 
 beforeEach(async () => {
   directory = await mkdtemp(path.join(os.tmpdir(), 'codex-receipt-'));
@@ -33,6 +56,74 @@ beforeEach(async () => {
 afterEach(async () => { await rm(directory, { recursive: true, force: true }); });
 
 describe('Codex input receipt from real incremental JSONL', () => {
+  it.each([true, false])('uses the same page-start clipboard evidence for history and init (matching=%s)', async (matching) => {
+    const { response, completed, queued } = clipboardPair('history', ['p'.repeat(300_000)]);
+    const preceding = matching ? response : response.replace('native0.png', 'different.png');
+    const completionOffset = Buffer.byteLength(preceding);
+    const nextOffset = completionOffset + Buffer.byteLength(completed);
+    const next = event(3000, 'user_message', { message: 'next turn' });
+    await writeFile(file, preceding + completed + next);
+    const init = await createCodexParser(file).parseTurn(nextOffset);
+    const history = await readCodexEntriesBefore(file, nextOffset, 1, nextOffset);
+    const expanded = await readCodexEntriesBefore(file, nextOffset, 1);
+    const clipboard = { type: 'user-message', text: '[Image #1] history',
+      codexClipboardReceipt: matching ? { timestamp: 2100, hashes: [queued.attachments[0].imageHash] } : null };
+    for (const page of [init, history, expanded]) {
+      expect(page.startByteOffset).toBe(completionOffset);
+      expect(page.hasMore).toBe(true);
+    }
+    expect(init.entries).toMatchObject([clipboard]);
+    expect(history.entries).toMatchObject([clipboard]);
+    expect(expanded.entries).toMatchObject([clipboard, { text: 'next turn' }]);
+  });
+
+  it.each(['查看此图', '', '[Image #1] 是正文'])('confirms a split clipboard pair live, on retry and on timeline init (%s)', async (text) => {
+    const { response, completed, queued } = clipboardPair(text);
+    const check = createCodexInputReceipt(target, queued, 2000);
+    const other = createCodexInputReceipt(target, { ...queued, attachments: [{ ...queued.attachments[0], imageHash: 'other' }] }, 2000);
+    await appendFile(file, response.slice(0, 100));
+    expect((await check()).received).toBe(false);
+    await appendFile(file, response.slice(100));
+    expect((await check()).received).toBe(false);
+    const completionBytes = Buffer.from(completed);
+    const split = text ? completionBytes.indexOf(Buffer.from('图')) : -1;
+    const boundary = split >= 0 ? split + 1 : 20;
+    await appendFile(file, completionBytes.subarray(0, boundary));
+    expect((await check()).received).toBe(false);
+    await appendFile(file, completionBytes.subarray(boundary));
+    expect((await check()).received).toBe(true);
+    expect((await other()).received).toBe(false);
+    expect((await createCodexInputReceipt(target, queued, 2000)()).received).toBe(true);
+    expect((await createCodexInputReceipt(target, queued, 2150)()).received).toBe(false);
+    const turn = await createCodexParser(file).parseTurn();
+    const range = await parseCodexPage(file, completed, turn.startByteOffset);
+    for (const { entries } of [turn, range]) {
+      expect(entries).toHaveLength(1);
+      const [entry] = entries;
+      expect(entry.type === 'user-message' && matchesInputMessage(entry, queued, 2000)).toBe(true);
+      expect(JSON.stringify(entry)).not.toMatch(/data:image|codex-clipboard-/);
+    }
+  });
+
+  it('requires every clipboard image in order, bound to one completed user message', () => {
+    const { response, completed, queued } = clipboardPair('compare', ['first', 'second']);
+    const match = (content: string, message = queued) => parseCodexContent(content).some((entry) =>
+      entry.type === 'user-message' && matchesInputMessage(entry, message, 2000));
+    expect(match(response + completed)).toBe(true);
+    expect(match(response + completed, { ...queued, attachments: [...queued.attachments].reverse() })).toBe(false);
+    expect(match(response + completed, { ...queued, attachments: queued.attachments.slice(1) })).toBe(false);
+    expect(match(completed, { ...queued, text: '[Image #1] [Image #2] compare', attachments: [] })).toBe(false);
+    for (const wrong of [
+      response.replace('compare', 'another'), response.replace('native1.png', 'unrelated.png'),
+      response.replace('Zmlyc3Q=', 'Zmlyc3Q=!'), response.replace('"user"', '"assistant"'),
+      response.replace('"role":', '"turn_id":"other-turn","role":'),
+      response + event(2150, 'task_complete'), response + event(2150, 'user_message', { message: 'intervening' }),
+      response + '{bad json}\n', '',
+    ]) expect(match(wrong + completed)).toBe(false);
+    const repeated = parseCodexContent(response + completed + completed).at(-1);
+    expect(repeated?.type === 'user-message' && matchesInputMessage(repeated, queued, 2000)).toBe(false);
+  });
+
   it('does not confirm a contaminated message merely because it contains the queued text', async () => {
     await appendFile(file, event(2100, 'user_message', { message: `确定${message.text}` }));
     expect(await createCodexInputReceipt(target, message, 2000)()).toEqual({ received: false, completed: false });

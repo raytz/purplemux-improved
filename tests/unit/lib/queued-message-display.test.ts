@@ -30,6 +30,13 @@ it('keeps the optimistic message and explicit status visible until receipt confi
     expect(container.querySelectorAll('p')).toHaveLength(1);
     expect(container.querySelector('p')?.textContent).toBe(message.text);
     expect(container.querySelector('time')?.getAttribute('datetime')).toBe(new Date(entry.timestamp).toISOString());
+    const queuedPreviewImages = ['/api/uploads/ws/tab/picture.png'];
+    await act(async () => root.render(createElement(UserMessageItem, {
+      entry: { ...entry, pending: false, text: '[Image #1]', queuedPreviewImages },
+    })));
+    expect(container.querySelector('img')?.getAttribute('src')).toBe(queuedPreviewImages[0]);
+    expect(container.querySelector('p')?.textContent).toBe('[Image #1]');
+    expect(container.querySelector('[role="status"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());
     vi.useRealTimers();

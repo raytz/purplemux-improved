@@ -1,11 +1,13 @@
 import { parseTaskSnapshot } from '@/lib/timeline-tasks';
 import { parseCodexExecPlans } from '@/lib/codex-exec-plan';
 import fs from 'fs/promises';
+import { createHash } from 'node:crypto';
+import { StringDecoder } from 'node:string_decoder';
 import { readJsonlTurn } from './jsonl-turn-reader';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
 import { createLogger } from '@/lib/logger';
-import { uploadPathToImageUrl } from '@/lib/uploads-store';
+import { GENERIC_MAX_BYTES, uploadPathToImageUrl } from '@/lib/uploads-store';
 import type {
   IIncrementalResult,
   IChunkReadResult,
@@ -230,12 +232,60 @@ const approvalKindFromType = (type: string): TApprovalKind | null => {
 };
 
 interface ICodexParseState {
+  clipboardResponse?: IClipboardResponse;
   inFlight: Map<string, TInFlightEntry>;
   staleWarnings: Set<string>;
   suppressedCallIds: Set<string>;
   completedExecIds: Map<string, 'legacy' | 'completed-item'>;
   planCallIds: Set<string>;
 }
+
+interface IClipboardResponse {
+  timestamp: number;
+  turnId?: string;
+  text: string;
+  paths: string[];
+  hashes: string[];
+}
+
+const isClipboardPath = (value: unknown): boolean =>
+  typeof value === 'string' && /^\/tmp\/codex-clipboard-[\w-]+\.png$/.test(value);
+
+const readClipboardResponse = (item: TRolloutItem): IClipboardResponse | undefined => {
+  const payload = item.payload;
+  if (item.type !== 'response_item' || !payload || !item.timestamp) return;
+  const blocks = payload.content;
+  if (payload.type !== 'message' || payload.role !== 'user' || !Array.isArray(blocks)
+    || !blocks.some((block) => block?.type === 'input_text' && typeof block.text === 'string'
+      && block.text.startsWith('<image name=') && block.text.includes('path="/tmp/codex-clipboard-'))) return;
+  const timestamp = Date.parse(item.timestamp);
+  if (!Number.isFinite(timestamp)) return;
+  const paths: string[] = [];
+  const hashes: string[] = [];
+  const text: string[] = [];
+  for (let index = 0; index < blocks.length; index++) {
+    const block = blocks[index];
+    if (block?.type !== 'input_text' || typeof block.text !== 'string') return;
+    if (blocks[index + 1]?.type !== 'input_image') {
+      text.push(block.text);
+      continue;
+    }
+    const wrapper = /^<image name=\[Image #(\d+)\] path="([^"]+)">$/.exec(block.text);
+    const url = blocks[index + 1].image_url;
+    if (!wrapper || wrapper[1] !== String(paths.length + 1) || blocks[index + 2]?.type !== 'input_text'
+      || blocks[index + 2].text !== '</image>' || typeof url !== 'string') return;
+    const encoded = /^data:image\/(?:png|jpeg|gif|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(url)?.[1];
+    if (!encoded || encoded.length > 4 * Math.ceil(GENERIC_MAX_BYTES / 3)) return;
+    const bytes = Buffer.from(encoded, 'base64');
+    if (bytes.length > GENERIC_MAX_BYTES || bytes.toString('base64') !== encoded) return;
+    paths.push(wrapper[2]);
+    hashes.push(createHash('sha256').update(bytes).digest('hex'));
+    index += 2;
+  }
+  if (paths.some(isClipboardPath)) {
+    return { timestamp, turnId: safeString(payload.turn_id) || undefined, text: text.join('\n'), paths, hashes };
+  }
+};
 
 const createState = (): ICodexParseState => ({
   inFlight: new Map(),
@@ -581,6 +631,7 @@ const processEventMsg = (
         timestamp,
         text,
         ...(allImages.length > 0 ? { images: allImages } : {}),
+        ...(localImagesRaw.some(isClipboardPath) ? { codexClipboardReceipt: null } : {}),
       };
       return [entry];
     }
@@ -614,12 +665,25 @@ const processEventMsg = (
           const blocks = completed.content.filter(
             (part): part is Record<string, unknown> => !!part && typeof part === 'object',
           );
-          return processEventMsg({
+          const text = blocks.filter((part) => part.type === 'text').map((part) => safeString(part.text)).join('\n');
+          const paths = blocks.filter((part) => part.type === 'local_image').map((part) => part.path);
+          const entries = processEventMsg({
             type: 'user_message',
-            message: blocks.filter((part) => part.type === 'text').map((part) => safeString(part.text)).join('\n'),
+            message: text,
             images: blocks.filter((part) => part.type === 'image').map((part) => part.image_url),
-            local_images: blocks.filter((part) => part.type === 'local_image').map((part) => part.path),
+            local_images: paths,
           }, timestamp, state);
+          if (!paths.some(isClipboardPath)) return entries;
+          const response = state.clipboardResponse;
+          const verified = response && response.text === text && paths.length === response.paths.length
+            && (!response.turnId || response.turnId === payload.turn_id)
+            && paths.every((path, index) => path === response.paths[index])
+            && completed.content.every((part) => part?.type === 'text' || part?.type === 'local_image');
+          const entry = entries[0];
+          return [{
+            ...(entry?.type === 'user-message' ? entry : { id: nanoid(), type: 'user-message', timestamp, text }),
+            codexClipboardReceipt: verified ? { hashes: response.hashes, timestamp: response.timestamp } : null,
+          }];
         }
         if (completed.type !== 'AgentMessage' || !Array.isArray(completed.content)) return [];
         message = completed.content.map((part: unknown) => {
@@ -1009,17 +1073,20 @@ const parseLines = (
     if (!rawLine.trim()) continue;
     const parsed = tryParseJson(rawLine);
     if (parsed === undefined) {
+      state.clipboardResponse = undefined;
       errorCount++;
       warnOnce('codex-parse-error', { preview: rawLine.slice(0, 100) }, 'codex parse line failed');
       continue;
     }
     const validated = RolloutItemSchema.safeParse(parsed);
     if (!validated.success) {
+      state.clipboardResponse = undefined;
       errorCount++;
       continue;
     }
     const item = validated.data;
     const produced = processItem(item, state);
+    state.clipboardResponse = readClipboardResponse(item);
     if (!summary) {
       const userMessage = produced.find((entry) => entry.type === 'user-message');
       if (userMessage?.text) summary = oneLineSummary(userMessage.text);
@@ -1110,6 +1177,19 @@ const emptyChunk = (): IChunkReadResult => ({
   entries: [], startByteOffset: 0, fileSize: 0, hasMore: false, errorCount: 0,
 });
 
+export const parseCodexPage = async (filePath: string, content: string, offset: number, state = createState()) => {
+  if (offset > 0) {
+    const newline = content.indexOf('\n');
+    const first = newline < 0 ? content : content.slice(0, newline);
+    if (first.includes('/tmp/codex-clipboard-') && first.includes('item_completed')) {
+      const previous = await readJsonlTurn(filePath, () => true, offset);
+      const item = RolloutItemSchema.safeParse(tryParseJson(previous.content));
+      state.clipboardResponse = item.success ? readClipboardResponse(item.data) : undefined;
+    }
+  }
+  return parseContentWithOffsets(content, offset, state);
+};
+
 const sliceChunkResult = (
   result: IParseResult,
   fileSize: number,
@@ -1147,8 +1227,7 @@ const readCodexRange = async (
     if (to <= from) return { ...empty, fileSize };
 
     const { content, validFrom } = await readExactChunk(filePath, from, to);
-    const state = createState();
-    const result = parseContentWithOffsets(content, validFrom, state);
+    const result = await parseCodexPage(filePath, content, validFrom);
     const displayEntries = result.entries.filter((_, idx) => {
       const entryOffset = result.entryLineOffsets[idx] ?? validFrom;
       return entryOffset >= displayFromByte;
@@ -1170,6 +1249,7 @@ export class CodexParser {
   private readonly jsonlPath: string;
   private lastOffset = 0;
   private pendingBuffer = '';
+  private decoder = new StringDecoder('utf8');
   private state: ICodexParseState;
 
   constructor(jsonlPath: string) {
@@ -1180,6 +1260,7 @@ export class CodexParser {
   reset(): void {
     this.lastOffset = 0;
     this.pendingBuffer = '';
+    this.decoder = new StringDecoder('utf8');
     this.state = createState();
   }
 
@@ -1189,9 +1270,7 @@ export class CodexParser {
   }
 
   async parseAll(): Promise<IParseResult> {
-    this.lastOffset = 0;
-    this.pendingBuffer = '';
-    this.state = createState();
+    this.reset();
     let stat: { size: number };
     try {
       stat = await fs.stat(this.jsonlPath);
@@ -1233,7 +1312,7 @@ export class CodexParser {
         }
 
         this.state = createState();
-        const result = parseContentWithOffsets(content, validFrom, this.state);
+        const result = await parseCodexPage(this.jsonlPath, content, validFrom, this.state);
         if (result.entries.length >= maxEntries || from === 0) {
           this.lastOffset = fileSize;
           this.pendingBuffer = '';
@@ -1255,7 +1334,7 @@ export class CodexParser {
       const timestamp = raw?.timestamp ? tsToMillis(raw.timestamp) : NaN;
       return Number.isFinite(timestamp) && timestamp < since;
     }, undefined, false);
-    const result = parseContentWithOffsets(page.content, page.startByteOffset, this.state);
+    const result = await parseCodexPage(this.jsonlPath, page.content, page.startByteOffset, this.state);
     this.lastOffset = page.readOffset;
     return result.entries;
   }
@@ -1270,7 +1349,7 @@ export class CodexParser {
       return processEventMsg(raw.payload, tsToMillis(raw.timestamp), createState())
         .some((entry) => entry.type === 'user-message');
     }, beforeByte);
-    const result = parseContentWithOffsets(page.content, page.startByteOffset, this.state);
+    const result = await parseCodexPage(this.jsonlPath, page.content, page.startByteOffset, this.state);
     this.lastOffset = page.readOffset;
     return {
       entries: result.entries,
@@ -1309,7 +1388,7 @@ export class CodexParser {
       const buffer = Buffer.alloc(size - this.lastOffset);
       await handle.read(buffer, 0, buffer.length, this.lastOffset);
 
-      const rawContent = this.pendingBuffer + buffer.toString('utf-8');
+      const rawContent = this.pendingBuffer + this.decoder.write(buffer);
       const endsWithNewline = rawContent.endsWith('\n');
       const segments = rawContent.split('\n');
       let newPending = '';
@@ -1391,8 +1470,7 @@ export const readCodexEntriesBefore = async (
       const from = Math.max(0, currentStart - chunkSize);
       const { content, validFrom } = await readChunk(filePath, from, currentStart);
       if (content) {
-        const state = createState();
-        const result = parseContentWithOffsets(content, validFrom, state);
+        const result = await parseCodexPage(filePath, content, validFrom);
         if (result.entries.length >= maxEntries || from === 0) {
           const parseStartByteOffset = from === 0 ? 0 : validFrom;
           const previousPage = sliceChunkResult(
@@ -1401,6 +1479,7 @@ export const readCodexEntriesBefore = async (
             parseStartByteOffset,
             maxEntries,
           );
+          if (rangeEnd === currentStart) return previousPage;
           return readCodexRange(filePath, parseStartByteOffset, rangeEnd, previousPage.startByteOffset);
         }
       }
