@@ -167,3 +167,12 @@
 - `PMUX_TEST_TMUX=1 PMUX_TEST_FISH=/usr/bin/fish pnpm exec vitest run tests/unit/lib/{codex-input-state,input-queue-server,codex-review-state,codex-tui-ready-detector,input-queue,codex-input-receipt,tmux-paste,tmux-session-cwd,input-message-match,native-command-input,session-parser-codex,native-command-completion,codex-status-line,status-refresh-snapshot}.test.ts` 共 280 项通过。覆盖自动及手动重试时零写入、合法输入一次粘贴和一次 Enter、首次启动就绪与队列释放，以及 tmux 标题变化。
 - 只读复核原标签页的 50 列真实快照：使用实际 pane 标题返回 `empty`，对照使用无关标题返回 `unknown`。首次发送的生命周期由模拟终端与队列回归验证，未在手机浏览器中向真实会话发送消息。
 - `pnpm exec tsc --noEmit --incremental false`、九个改动 TypeScript 文件的 ESLint、`git diff --check`、规格跟踪检查及 `pnpm build` 通过。Next 生成 24 个静态页面，tsup 生成 `dist/server.js`。
+
+## srp-desktop 自定义状态栏（2026-12-08）
+
+- 基线 `110f55a0`；SSH 只读检查 `srp-desktop` 的工作区 `ws-A99VcA`、Codex 标签页 `tab-vZG5H6`。运行服务使用 0.5.23、Codex CLI 0.174.0；队列 1 条，错误为 `terminalNotReady`，标签页状态为 idle。按消息 ID 检索当前留存日志，229 次记录均为 `input retained before paste` 且状态为 `unknown`，未发现该消息的写入日志；这仅说明可见日志范围。
+- 同一 tmux 命令取得前后几何和标题一致的 ANSI 快照，161×40、光标 `(2,36)`、上下边框与空占位完整。状态行包含 `Context 43% left` 及自定义字段，旧检测器对真实快照返回 `unknown`。不保存消息正文或完整终端画面，不向现场粘贴、提交、取消或重试。
+- 按验收 19 扩展 `src/lib/codex-input-state.ts` 的已知页脚字段，识别 `Context <百分比>% left`；继续要求完整输入框、光标、占位和可信页脚证据。扩展不引入新的输入通道或重复实现（KISS/DRY），沿用现有队列、回执及边界检查。
+- 修改实现前，检测器与队列两组共 85 项测试中 83 项通过、2 项失败，分别复现真实布局返回 `unknown` 和队列零次粘贴。修复后同一实时只读快照返回 `empty`，两组共 85 项通过；之后额外增加状态栏折行变体并纳入下述完整相关回归。真实消息仍留在远端原队列，未在现场端到端发送。
+- `PMUX_TEST_TMUX=1 PMUX_TEST_FISH=/usr/bin/fish pnpm exec vitest run --maxWorkers=1 tests/unit/lib/{codex-input-state,input-queue-server,codex-review-state,codex-tui-ready-detector,input-queue,codex-input-receipt,tmux-paste,tmux-session-cwd,input-message-match,native-command-input,session-parser-codex,native-command-completion,codex-status-line,status-refresh-snapshot}.test.ts`：14 文件、289 项通过，含真实 tmux/fish 测试、模拟队列一次粘贴和 Enter、草稿/未知页脚/重复下沿保护及折行回归。
+- `pnpm exec tsc --noEmit --incremental false`、改动 TypeScript 文件 ESLint 和 `pnpm build` 通过；日志 `/tmp/purplemux-srp-footer-{before,after,regression,types,eslint,build}.log`。浏览器实机发送未执行；远端服务未部署、未重启，不能声称线上问题已解决。队列为进程内存数据，重启前需保存队列正文。

@@ -35,6 +35,19 @@ afterEach(() => {
 });
 
 describe('queued terminal input delivery', () => {
+  it('delivers once when the framed footer reports remaining context', async () => {
+    const rule = '─'.repeat(161);
+    mocks.status = { cliState: 'idle', workspaceId: 'ws', agentProviderId: 'codex' };
+    mocks.capture.mockResolvedValue(`output\n${rule}\n› \x1b[2mAsk Codex to do anything\x1b[0m\n${rule}\n  GPT-6.2-Astra · Codex · Context 43% left · feature-branch\n  ← for agents · ? for shortcuts`);
+    mocks.cursor.mockResolvedValue({ x: 2, y: 2, width: 161 });
+    const queue = getInputQueue();
+    queue.enqueue({ tabId: 'tab', workspaceId: 'ws', sessionName: 'session', provider: 'codex' }, { id: 'first', text: 'message', attachments: [] });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(mocks.paste).toHaveBeenCalledExactlyOnceWith('session', 'message');
+    expect(mocks.send).toHaveBeenCalledExactlyOnceWith('session', 'Enter');
+    expect(queue.snapshot('tab')).toMatchObject({ error: null, messages: [] });
+  });
+
   it.each([
     '› 确定\n\n? for shortcuts',
     '› \n\n  existing draft\n\n  GPT-6 · Full Access\n  ? for shortcuts',

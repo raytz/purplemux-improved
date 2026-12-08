@@ -6,7 +6,7 @@ const upperRule = /^(?:[╭┌┏])?([─━])\1*(?: [^─━\n]+ \1+)?(?:[╮�
 const lowerRule = /^(?:[╰└┗])?([─━])\1*(?:[╯┘┛])?$/u;
 const frameCorners: Record<string, string> = { '╭': '╰', '╮': '╯', '┌': '└', '┐': '┘', '┏': '┗', '┓': '┛' };
 const stripSides = (line: string) => line.replace(/^[│┃](.*)[│┃]$/u, ' $1');
-const footerText = /^(?:(?:← for agents · )?\? for shortcuts\b|(?:Context \d+% used|\d+% context left)\b)| · (?:Context(?: \d+% used)?|Full Access)(?: · |$)/i;
+const footerText = /^(?:(?:← for agents · )?\? for shortcuts\b|(?:Context \d+% (?:used|left)|\d+% context left)\b)| · (?:Context(?: \d+% (?:used|left))?|Full Access)(?: · |$)/i;
 const statusRightPadding = 2;
 const isWrappedStatusRow = (previous: string, current: string, width: number) => {
   const firstWord = /^  (\S+)/u.exec(current)?.[1];
@@ -16,7 +16,7 @@ const isWrappedStatusRow = (previous: string, current: string, width: number) =>
   return stringWidth(previous.trimEnd()) + 1 + stringWidth(firstWord) > width - statusRightPadding;
 };
 
-const statusField = /^(?:Full Access|Context(?: \d+% used)?|\d+% context left|never|on-request|on-failure|untrusted|\d+(?:\.\d+)?[KMB]? used)$/i;
+const statusField = /^(?:Full Access|Context(?: \d+% (?:used|left))?|\d+% context left|never|on-request|on-failure|untrusted|\d+(?:\.\d+)?[KMB]? used)$/i;
 
 const matchesPaneTitle = (wrapped: string, paneTitle: string) => {
   let remaining = paneTitle.trim();
